@@ -1,0 +1,147 @@
+# AdmitVerify — Sprint 0 + 1
+
+Internal portal for the NGO counselling team to pre-verify engineering-admission documents.
+This repository delivers **Sprint 0 (foundation)** and **Sprint 1 (registration and invite)**
+from the Project Scope Document v0.1.
+
+**Sprint 1 demo:** an admin registers a student → the student gets an email link → opens it,
+confirms a 6-digit email code → the admin dashboard moves them from *Invited* to *Link opened*
+within 5 seconds.
+
+```
+admitverify/
+├── backend/            FastAPI + SQLAlchemy + Alembic (Python 3.12)
+│   ├── app/
+│   │   ├── models.py   schema v1 — every table in scope doc §11
+│   │   ├── routers/    auth_admin, users, students, portal (student), reference
+│   │   ├── seed.py     super admin + master data catalogued from the scope doc
+│   │   └── …           security, email, audit, rate limiting
+│   ├── alembic/        migration 0001 (schema v1)
+│   └── tests/          27 API tests (run on SQLite and Postgres)
+├── frontend/           Next.js 15 + React 19 + Tailwind 4 (TypeScript)
+│   └── src/app/
+│       ├── admin/      sign-in + 2FA, dashboard, register, CSV import, student, team, account
+│       ├── s/          student link → email code → welcome
+│       └── dev/mail    dev-only mailbox
+├── docker-compose.yml  Postgres, Valkey, Mailpit, API, web
+└── .github/workflows/ci.yml
+```
+
+## Run it
+
+### With Docker (simplest)
+
+```bash
+docker compose up --build
+```
+
+| What | Where |
+|---|---|
+| Admin portal | http://localhost:3000/admin — `admin@example.org` / `ChangeMe!2026` |
+| Emails (invites, codes) | http://localhost:8025 (Mailpit) |
+| API docs (OpenAPI) | http://localhost:8000/api/v1/docs |
+
+On first sign-in you scan a QR code with any authenticator app (Google Authenticator,
+Microsoft Authenticator, 2FAS…). Then change the password under **My account**.
+
+### Without Docker
+
+Needs Python 3.12+, Node 22+ and a Postgres 16 database.
+
+```bash
+# API
+cd backend
+cp .env.example .env            # edit AV_DATABASE_URL if needed
+pip install -r requirements-dev.txt
+alembic upgrade head
+python -m app.seed
+uvicorn app.main:app --reload --port 8000
+
+# Web (second terminal)
+cd frontend
+npm install
+npm run dev                     # http://localhost:3000, proxies /api to :8000
+```
+
+With `AV_EMAIL_BACKEND=console` (the default) no email is sent; open
+http://localhost:3000/dev/mail to see the invite link and sign-in codes.
+
+### Tests
+
+```bash
+cd backend && pytest -q                         # SQLite in memory
+AV_TEST_DATABASE_URL=postgresql+psycopg://admitverify:admitverify@localhost:5432/admitverify_test pytest -q
+cd frontend && npm run typecheck && npm run build
+```
+
+CI runs all of this plus `alembic check` (fails if models and migrations drift).
+
+## What's built, mapped to the scope document
+
+| Requirement | Where |
+|---|---|
+| Admin login + mandatory TOTP 2FA, 30-min sliding session (§13.2) | `routers/auth_admin.py`, `/admin/login` |
+| Roles enforced on the server: super admin vs counsellor (§4) | `deps.py`; counsellors only see/register their own students |
+| FR-1.1 Register student, Registration ID `AV-2026-000123` | `POST /students`, `/admin/students/new` |
+| FR-1.2 Bulk CSV with row-level error report | `POST /students/bulk?dry_run=…`, `/admin/students/import` (preview → confirm, downloadable problem rows) |
+| FR-1.3 Emailed link: 256-bit token, stored hashed, single use, 7 days | `services.issue_invite`, `routers/portal.py` |
+| FR-1.4 Resend / revoke; every email logged with status | student page; `email_message` table (sent / failed / opened) |
+| FR-1.5 Duplicate email and mobile check | on create, edit and CSV (also within the same file) |
+| Student link + 6-digit email OTP, 5 attempts, resend limited (§4, §13.2) | `/s/<token>` → `/s/home` |
+| FR-3.1 Welcome page with Registration ID | `/s/home` |
+| FR-6.1 List with filters + search (name / Reg ID / mobile / email) | `GET /students`, `/admin` |
+| FR-6.2 Status pipeline, *Invited* / *Link opened* live within 5 s (O5) | pipeline header, 5-second refresh |
+| FR-7.1 Audit log (logins, views, registrations, link and code events) | `audit_log`, `GET /audit`, student activity feed |
+| Schema v1, all §11 tables | `models.py`, `alembic/versions/0001_schema_v1.py` |
+| Master data catalogue (Sprint 0) | `seed.py`: 11 categories, 4 add-on flags, 13 document types, 26 variants from Appendix A, category→document requirements, 24 default rules (§8 + A.3), extraction fields for the main variants |
+| CI/CD | GitHub Actions: Postgres + SQLite tests, migration drift check, typecheck, build |
+
+### Decisions worth reviewing at sprint review
+
+- **"Single use" link.** The link is consumed when the code is verified. The student stays
+  signed in on that device until the link's 7-day expiry; on a new device they need a new
+  link from the counsellor. Sending a new link (or cancelling it) ends the old session.
+  If this is too strict for students who switch phones, the alternative is to allow the
+  link + a fresh code until expiry.
+- **Opening a link has no side effects** until the student presses *Email me a code*, so
+  email security scanners that pre-open links can't mark a student as "opened" or burn codes.
+- **Status *Link opened*** is set after the code is verified (status table in §5), not on the
+  first click. The student page shows the in-between state as "Link opened, code not entered".
+- **Live dashboard** polls every 5 seconds. SSE (`/notifications/stream`) arrives with the
+  notification bell in Sprint 5; the polling is enough to meet O5 now.
+- **Rate limiting** is in-process memory, correct for the single API container. Move it to
+  Valkey when the API runs more than one worker.
+- **Email bounces** are recorded as *failed* when SMTP refuses; detecting later bounces needs
+  reading the Gmail inbox, left for Sprint 5.
+- **Seed thresholds** (pass marks, 45% / 40%) are the scope doc's starting defaults; the
+  product owner must confirm them against the 2026-27 CET Cell brochure (open question in §16.2).
+
+## API summary (`/api/v1`)
+
+Every state-changing request must send the header `X-AV-CSRF: 1` (the web app does this).
+
+| Method + path | Who |
+|---|---|
+| `POST /auth/admin/login`, `POST /auth/admin/2fa`, `POST /auth/admin/logout`, `GET /auth/admin/me`, `POST /auth/admin/password` | Admin |
+| `GET /users`, `POST /users`, `PATCH /users/{id}` (deactivate, reset 2FA) | Super admin |
+| `GET /users/counsellors` | Admin |
+| `GET /students`, `POST /students`, `GET/PATCH /students/{id}` | Admin (scoped) |
+| `POST /students/bulk?dry_run=true|false`, `GET /students/bulk/template` | Admin |
+| `POST /students/{id}/invite`, `POST /students/{id}/invite/revoke` | Admin |
+| `GET /auth/invite/{token}`, `POST /auth/invite/{token}/start` | Student |
+| `POST /auth/otp/verify`, `POST /auth/otp/resend`, `GET /me`, `POST /me/logout` | Student |
+| `GET /admission-years`, `GET /categories`, `GET /document-types`, `GET /audit` | Admin |
+
+## Going to staging / production
+
+Set at least: `AV_ENV=staging|prod`, a random `AV_SECRET_KEY` (the API refuses to start
+with the dev key), `AV_COOKIE_SECURE=true`, `AV_PUBLIC_APP_URL=https://<your domain>`,
+the Gmail SMTP settings from `backend/.env.example`, and a strong super-admin password.
+Serve both containers behind Caddy + Cloudflare Tunnel as in scope doc §10; only the web
+container needs to be reachable, since it proxies `/api`.
+
+## Next: Sprint 2
+
+Configuration screens on top of the tables already seeded (categories, document types,
+variants, requirements, samples, extraction schema), and the student checklist, variant
+picker and upload with quality checks — `upload` table and `/me/checklist` are the starting points.

@@ -1,0 +1,55 @@
+# Local development stack: `docker compose up --build`
+#   Web app      http://localhost:3000   (admin: /admin, student links: /s/<token>)
+#   API docs     http://localhost:8000/api/v1/docs
+#   Mailpit      http://localhost:8025   (every invite and OTP email lands here)
+#
+# Staging / production use the same images with a real .env (see README) behind Caddy +
+# Cloudflare Tunnel.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: admitverify
+      POSTGRES_PASSWORD: admitverify
+      POSTGRES_DB: admitverify
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admitverify"]
+      interval: 3s
+      retries: 20
+
+  # Job queue for the verification pipeline (Sprint 3). Started now so the stack is final.
+  valkey:
+    image: valkey/valkey:8-alpine
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025"]
+
+  api:
+    build: ./backend
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      AV_ENV: dev
+      AV_DATABASE_URL: postgresql+psycopg://admitverify:admitverify@db:5432/admitverify
+      AV_SECRET_KEY: ${AV_SECRET_KEY:-dev-only-change-me-0123456789abcdef0123456789abcdef}
+      AV_PUBLIC_APP_URL: http://localhost:3000
+      AV_EMAIL_BACKEND: smtp
+      AV_SMTP_HOST: mailpit
+      AV_SMTP_PORT: "1025"
+      AV_SMTP_USE_TLS: "false"
+      AV_SUPERADMIN_EMAIL: ${AV_SUPERADMIN_EMAIL:-admin@example.org}
+      AV_SUPERADMIN_PASSWORD: ${AV_SUPERADMIN_PASSWORD:-ChangeMe!2026}
+    ports: ["8000:8000"]
+
+  web:
+    build:
+      context: ./frontend
+      args: { API_ORIGIN: "http://api:8000" }
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:

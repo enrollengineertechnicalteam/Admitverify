@@ -1,0 +1,54 @@
+import logging
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import get_settings
+from .deps import csrf_guard
+from .emailer import DEV_OUTBOX
+from .routers import auth_admin, portal, reference, students, users
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+settings = get_settings()
+API = "/api/v1"
+
+if not settings.is_dev and (settings.secret_key.startswith("dev-only") or len(settings.secret_key) < 32):
+    raise RuntimeError("Set AV_SECRET_KEY to a random value of 32+ characters before running outside dev.")
+if not settings.is_dev and not settings.cookie_secure:
+    logging.getLogger("admitverify").warning("AV_COOKIE_SECURE is false outside dev; session cookies will be sent over plain HTTP.")
+
+app = FastAPI(
+    title="AdmitVerify API",
+    version="0.1.0",
+    description="Sprint 0 + 1: admin sign-in with 2FA, student registration and invites, student link + OTP.",
+    docs_url=f"{API}/docs",
+    openapi_url=f"{API}/openapi.json",
+    redoc_url=None,
+)
+
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+guard = [Depends(csrf_guard)]
+for r in (auth_admin.router, users.router, students.router, portal.router, reference.router):
+    app.include_router(r, prefix=API, dependencies=guard)
+
+
+@app.get(f"{API}/health", tags=["ops"])
+def health():
+    return {"ok": True, "env": settings.env}
+
+
+@app.get(f"{API}/dev/outbox", tags=["ops"])
+def dev_outbox():
+    """Emails captured by the console backend, so the flow can be demoed without SMTP. Dev only."""
+    if not (settings.is_dev and settings.email_backend == "console"):
+        raise HTTPException(404)
+    return list(DEV_OUTBOX)

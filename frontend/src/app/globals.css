@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+/* AdmitVerify tokens — certificate-office ink on clean paper.
+   Ink blue is the colour of the fountain-pen ink on Indian certificates; the status
+   colours borrow from the stamps a verification desk uses. */
+@theme {
+  --color-ink: #213a6b;
+  --color-ink-deep: #172a4f;
+  --color-ink-soft: #e8edf6;
+  --color-paper: #f6f8fb;
+  --color-surface: #ffffff;
+  --color-rule: #d9dee8;
+  --color-rule-strong: #b9c2d3;
+  --color-text: #1a2233;
+  --color-muted: #556074;
+  --color-stamp: #1f7a4d;
+  --color-stamp-soft: #e5f3ec;
+  --color-seal: #b42318;
+  --color-seal-soft: #fdecea;
+  --color-amber: #a15c07;
+  --color-amber-soft: #fdf3e2;
+
+  --font-sans: "Public Sans", "Noto Sans Devanagari", ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 0;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* The status stamp: slightly rotated, double-ruled, like an office rubber stamp.
+   Used once per screen, for the most important status. */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem;
+  border: 2px solid currentColor;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 4px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transform: rotate(-2deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stamp-in {
+    animation: stamp-in 380ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+  @keyframes stamp-in {
+    from {
+      opacity: 0;
+      transform: rotate(-8deg) scale(1.35);
+    }
+    to {
+      opacity: 1;
+      transform: rotate(-2deg) scale(1);
+    }
+  }
+}

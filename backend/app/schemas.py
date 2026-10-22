@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from .models import EmailKind, EmailStatus, Role, StudentStatus
+
+MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
+
+
+def normalise_mobile(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if not MOBILE_RE.match(digits):
+        raise ValueError("Enter a 10-digit Indian mobile number starting with 6, 7, 8 or 9.")
+    return digits
+
+
+def normalise_name(value: str) -> str:
+    name = re.sub(r"\s+", " ", (value or "").strip())
+    if len(name) < 2:
+        raise ValueError("Enter the full name as printed on the 12th marksheet.")
+    if re.search(r"[<>{}\[\]\\/@#$%^*=+|~`\d]", name):
+        raise ValueError("Name can contain only letters, spaces, dots, apostrophes and hyphens.")
+    return name
+
+
+def check_dob(value: date) -> date:
+    today = date.today()
+    age = today.year - value.year - ((today.month, today.day) < (value.month, value.day))
+    if not 13 <= age <= 35:
+        raise ValueError("Check the date of birth — the student would be %d years old." % age)
+    return value
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ── auth ──
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=200)
+
+
+class LoginOut(BaseModel):
+    stage: str  # "2fa" | "2fa_setup"
+    challenge: str
+    otpauth_uri: str | None = None
+    secret: str | None = None
+
+
+class TwoFactorIn(BaseModel):
+    challenge: str
+    code: str = Field(min_length=6, max_length=8)
+
+
+class UserOut(ORM):
+    id: str
+    role: Role
+    name: str
+    email: str
+    is_active: bool
+    totp_confirmed: bool
+    last_login_at: datetime | None
+    created_at: datetime
+
+
+class UserCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    role: Role = Role.counsellor
+    password: str = Field(min_length=10, max_length=200)
+
+
+class UserPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    is_active: bool | None = None
+    reset_2fa: bool = False
+    password: str | None = Field(default=None, min_length=10, max_length=200)
+
+
+class CounsellorRef(ORM):
+    id: str
+    name: str
+
+
+# ── students ──
+class StudentIn(BaseModel):
+    name: str
+    email: EmailStr
+    mobile: str
+    dob: date
+    year_id: int | None = None
+    counsellor_id: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return normalise_name(v)
+
+    @field_validator("mobile")
+    @classmethod
+    def _mobile(cls, v: str) -> str:
+        return normalise_mobile(v)
+
+    @field_validator("dob")
+    @classmethod
+    def _dob(cls, v: date) -> date:
+        return check_dob(v)
+
+    @field_validator("email")
+    @classmethod
+    def _lower(cls, v: str) -> str:
+        return v.lower()
+
+
+class StudentOut(BaseModel):
+    id: str
+    registration_id: str
+    name: str
+    email: str
+    mobile: str
+    dob: date
+    year_label: str
+    category: str | None
+    counsellor: CounsellorRef
+    status: StudentStatus
+    status_changed_at: datetime
+    created_at: datetime
+    invite_expires_at: datetime | None = None
+    invite_state: str | None = None  # active | opened | used | expired | revoked | none
+
+
+class StudentPage(BaseModel):
+    items: list[StudentOut]
+    total: int
+    page: int
+    page_size: int
+    counts: dict[str, int]
+    server_time: datetime
+
+
+class InviteOut(ORM):
+    id: str
+    created_at: datetime
+    expires_at: datetime
+    opened_at: datetime | None
+    used_at: datetime | None
+    revoked_at: datetime | None
+    state: str
+
+
+class EmailOut(ORM):
+    id: str
+    kind: EmailKind
+    to_address: str
+    subject: str
+    status: EmailStatus
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+    opened_at: datetime | None
+
+
+class AuditOut(ORM):
+    id: int
+    actor_type: str
+    actor_id: str | None
+    actor_name: str | None = None
+    action: str
+    entity: str | None
+    entity_id: str | None
+    detail_json: dict | None
+    ip: str | None
+    at: datetime
+
+
+class StudentDetail(BaseModel):
+    student: StudentOut
+    invites: list[InviteOut]
+    emails: list[EmailOut]
+    activity: list[AuditOut]
+
+
+class BulkRowResult(BaseModel):
+    row: int
+    ok: bool
+    errors: dict[str, str] = {}
+    registration_id: str | None = None
+    name: str | None = None
+    email: str | None = None
+
+
+class BulkResult(BaseModel):
+    dry_run: bool
+    total_rows: int
+    valid_rows: int
+    created: int
+    rows: list[BulkRowResult]
+
+
+# ── student portal ──
+class InviteOpenOut(BaseModel):
+    challenge: str
+    email_hint: str
+    name_hint: str
+
+
+class OtpVerifyIn(BaseModel):
+    challenge: str
+    code: str = Field(min_length=6, max_length=6)
+
+
+class OtpResendIn(BaseModel):
+    challenge: str
+
+
+class MeOut(BaseModel):
+    registration_id: str
+    name: str
+    email: str
+    mobile_hint: str
+    dob: date
+    year_label: str
+    status: StudentStatus
+    counsellor_name: str
+
+
+# ── reference data ──
+class YearOut(ORM):
+    id: int
+    label: str
+    start_year: int
+    is_active: bool
+
+
+class CategoryOut(ORM):
+    id: int
+    code: str
+    name: str
+    is_reserved: bool
