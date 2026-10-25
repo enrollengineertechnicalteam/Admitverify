@@ -2,24 +2,27 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
-import { DocBadge, Flags, Matrix } from "./doc-ui";
+import { DocBadge, Flags, Matrix, QualityWarning, ReviewBadge } from "./doc-ui";
 import { Button, Notice, Spinner } from "./ui";
 import { ApiError, type Doc } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 
-type Step = "extract-gemini" | "verify-rules";
+type Step = "extract-ai" | "verify-rules";
 const STEP_LABEL: Record<Step, string> = {
-  "extract-gemini": "1. Extract Data via Gemini AI",
+  "extract-ai": "1. Extract Data via Groq AI",
   "verify-rules": "2. Verify with RapidFuzz + Python Rules",
 };
 
 /** Admin document panel: preview, Button A (extract) and Button B (verify), for one document or all. */
-export function DocVerify({ studentId }: { studentId: string }) {
+export function DocVerify({ studentId, onChange }: { studentId: string; onChange?: () => void }) {
   const { call } = useAdmin();
   const [docs, setDocs] = useState<Doc[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // "<step>:<uploadId|all>"
   const [preview, setPreview] = useState<Doc | null>(null);
+  const [rejecting, setRejecting] = useState<string | null>(null); // upload id whose reject form is open
+  const [reason, setReason] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
 
   const load = useCallback(() => call<Doc[]>(`/admin/students/${studentId}/documents`).then(setDocs).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load documents.")), [call, studentId]);
 
@@ -49,11 +52,28 @@ export function DocVerify({ studentId }: { studentId: string }) {
     }
   }
 
+  async function review(d: Doc, action: "APPROVE" | "REJECT") {
+    setBusy(`review:${d.id}`);
+    setError(null);
+    setFormError(null);
+    try {
+      setDocs(await call<Doc[]>(`/admin/students/${studentId}/uploads/${d.id}/review`, { method: "POST", json: { action, query_reason: action === "REJECT" ? reason : null } }));
+      setRejecting(null);
+      setReason("");
+      onChange?.();
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.fields.query_reason ?? e.message : "Could not reach the server.";
+      action === "REJECT" ? setFormError(msg) : setError(msg);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const stepButtons = (uploadId?: string, small = false) =>
     (Object.keys(STEP_LABEL) as Step[]).map((step) => (
       <Button
         key={step}
-        variant={step === "extract-gemini" ? "primary" : "secondary"}
+        variant={step === "extract-ai" ? "primary" : "secondary"}
         className={small ? "min-h-8 px-3 text-xs" : undefined}
         busy={busy === `${step}:${uploadId ?? "all"}`}
         disabled={!!busy}
@@ -83,12 +103,16 @@ export function DocVerify({ studentId }: { studentId: string }) {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-semibold">{d.label}</div>
+                  <QualityWarning doc={d} />
                   <div className="truncate text-xs text-muted">
                     {d.filename} · {fmtDateTime(d.uploaded_at)}
                     {d.quality_score !== null && <> · sharpness {d.quality_score}</>}
                   </div>
                 </div>
-                <DocBadge status={d.status} />
+                <div className="flex flex-col items-end gap-1">
+                  <DocBadge status={d.status} />
+                  <ReviewBadge doc={d} admin />
+                </div>
               </div>
               <Flags doc={d} />
               {d.remarks && <p className="text-sm text-seal">{d.remarks}</p>}
@@ -98,9 +122,63 @@ export function DocVerify({ studentId }: { studentId: string }) {
                 </Button>
                 {stepButtons(d.id, true)}
               </div>
+              <div className="space-y-2 border-t border-rule pt-3">
+                <div className="flex flex-wrap gap-2">
+                  {d.admin_review_status !== "APPROVED" && (
+                    <Button variant="success" className="min-h-8 px-3 text-xs" busy={busy === `review:${d.id}` && rejecting !== d.id} disabled={!!busy} onClick={() => review(d, "APPROVE")}>
+                      {d.admin_review_status === "REJECTED" || d.status === "mismatch" || d.status === "failed" ? "Approve Manually" : "Approve"}
+                    </Button>
+                  )}
+                  {rejecting !== d.id && (
+                    <Button
+                      variant="seal"
+                      className="min-h-8 px-3 text-xs"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setRejecting(d.id);
+                        setReason(d.rejection_reason ?? "");
+                        setFormError(null);
+                      }}
+                    >
+                      {d.admin_review_status === "REJECTED" ? "Edit Query" : "Reject"}
+                    </Button>
+                  )}
+                </div>
+                {d.admin_review_status === "REJECTED" && d.rejection_reason && rejecting !== d.id && (
+                  <p className="text-sm text-seal">
+                    <span className="font-semibold">Query sent to student: </span>
+                    {d.rejection_reason}
+                  </p>
+                )}
+                {rejecting === d.id && (
+                  <div className="space-y-2">
+                    <label htmlFor={`reason-${d.id}`} className="block text-sm font-semibold">
+                      Query / Rejection Reason for Student
+                    </label>
+                    <textarea
+                      id={`reason-${d.id}`}
+                      rows={3}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="e.g. Caste validity certificate is cut off at the bottom, please re-upload a clear scan"
+                      className="block w-full rounded-md border border-rule-strong bg-surface px-3 py-2 text-sm focus:border-ink focus:outline-none focus:ring-2 focus:ring-ink/20"
+                      autoFocus
+                    />
+                    {formError && <p className="text-sm text-seal">{formError}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="seal" className="min-h-8 px-3 text-xs" busy={busy === `review:${d.id}`} disabled={!!busy || !reason.trim()} onClick={() => review(d, "REJECT")}>
+                        Confirm Reject &amp; Send Query
+                      </Button>
+                      <Button variant="ghost" className="min-h-8 px-3 text-xs" disabled={!!busy} onClick={() => setRejecting(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
               {d.extracted && (
                 <details open>
-                  <summary className="cursor-pointer text-sm font-semibold">Extracted by Gemini</summary>
+                  <summary className="cursor-pointer text-sm font-semibold">Extracted by Groq AI</summary>
                   <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                     {Object.entries(d.extracted).map(([k, v]) => (
                       <div key={k} className="contents">

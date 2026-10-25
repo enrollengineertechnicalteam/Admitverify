@@ -344,13 +344,19 @@ class Upload(Base):
     content_type: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="uploaded")  # uploaded | extracted | verified | mismatch | failed
     remarks: Mapped[str | None] = mapped_column(Text)
-    extracted_json: Mapped[dict | None] = mapped_column(JSONType)  # Gemini output
+    extracted_json: Mapped[dict | None] = mapped_column(JSONType)  # AI extraction output
     verify_json: Mapped[dict | None] = mapped_column(JSONType)  # {"rows": [...], "flags": [...]}
     pages: Mapped[int] = mapped_column(Integer, default=1)
     quality_score: Mapped[float | None] = mapped_column(Float)
+    is_blurry: Mapped[bool] = mapped_column(Boolean, default=False)  # very blurry/tiny scan, or the AI could not read it
     uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"))  # set when counsellor uploads on behalf
     uploaded_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Manual admin review. A re-upload is a new row, so it starts PENDING again with no query attached.
+    admin_review_status: Mapped[str] = mapped_column(String(16), default="PENDING")  # PENDING | APPROVED | REJECTED
+    rejection_reason: Mapped[str | None] = mapped_column(Text)  # the query the admin sent the student
+    reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"))
 
 
 class VerificationRun(Base):

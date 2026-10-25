@@ -23,8 +23,10 @@ const ACTION_TEXT: Record<string, string> = {
   "otp.failed": "Entered a wrong sign-in code",
   "otp.verified": "Signed in with the code",
   "document.uploaded": "Uploaded a document",
-  "document.extracted": "Gemini extraction run",
+  "document.extracted": "AI extraction run",
   "document.verified": "Rule verification run",
+  "document.approved": "Document approved",
+  "document.rejected": "Document rejected, query sent to the student",
 };
 
 function describe(a: Activity) {
@@ -172,7 +174,7 @@ export default function StudentPage() {
             )}
           </section>
 
-          <DocVerify studentId={s.id} />
+          <DocVerify studentId={s.id} onChange={load} />
 
           <section className="rounded-lg border border-rule bg-surface">
             <h2 className="border-b border-rule px-5 py-3 font-semibold">Activity</h2>

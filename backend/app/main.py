@@ -21,7 +21,7 @@ if not settings.is_dev and not settings.cookie_secure:
 app = FastAPI(
     title="AdmitVerify API",
     version="0.1.0",
-    description="Admin sign-in with 2FA, student registration and invites, direct-upload portal, Gemini extraction and rule verification.",
+    description="Admin sign-in with 2FA, student registration and invites, direct-upload portal, AI extraction and rule verification.",
     docs_url=f"{API}/docs",
     openapi_url=f"{API}/openapi.json",
     redoc_url=None,

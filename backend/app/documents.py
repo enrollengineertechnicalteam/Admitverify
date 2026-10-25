@@ -8,8 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .models import Student, Upload
+from .models import Student, StudentStatus, Upload
 from .schemas import DocOut
+from .services import set_status
+
+BLURRY_WARNING = "The document is very blurry, Try manualy verifying"
 
 LABELS = {
     "ssc": "SSC Marksheet",
@@ -48,7 +51,7 @@ def file_path(up: Upload) -> Path:
 
 
 def image_path(up: Upload) -> Path:
-    """The file Gemini and the preview read: the page-1 render for a PDF, else the upload itself."""
+    """The file the AI extractor and the preview read: the page-1 render for a PDF, else the upload itself."""
     p = file_path(up)
     return p.with_name(p.name + ".png") if p.suffix == ".pdf" else p
 
@@ -62,17 +65,34 @@ def doc_out(up: Upload) -> DocOut:
     return DocOut(
         id=up.id, doc_key=up.doc_key, label=LABELS[up.doc_key], filename=up.filename, status=up.status,
         remarks=up.remarks, quality_score=up.quality_score, uploaded_at=up.uploaded_at,
+        quality_warning=BLURRY_WARNING if up.is_blurry else None,
+        admin_review_status=up.admin_review_status, rejection_reason=up.rejection_reason, reviewed_at=up.reviewed_at,
         extracted=up.extracted_json, matrix=v.get("rows", []), flags=v.get("flags", []),
     )
 
 
+def effective_state(u: Upload) -> str:
+    """A manual decision overrides whatever the AI and the rules found."""
+    return {"APPROVED": "verified", "REJECTED": "rejected"}.get(u.admin_review_status, u.status)
+
+
 def overall_status(s: Student, uploads: list[Upload]) -> str:
     by_key = {u.doc_key: u for u in uploads}
-    states = [by_key[k].status for k, _ in checklist(s) if k in by_key]
+    states = [effective_state(by_key[k]) for k, _ in checklist(s) if k in by_key]
     if not states:
         return "Awaiting uploads"
+    if "rejected" in states:
+        return "Action Required / Query Raised"
     if "mismatch" in states or "failed" in states:
         return "Mismatch Found"
     if len(states) == len(checklist(s)) and all(x == "verified" for x in states):
         return "Verified (Pass)"
     return "AI Extracted" if all(x in ("extracted", "verified") for x in states) else "Uploaded"
+
+
+def sync_student_status(s: Student, uploads: list[Upload]) -> None:
+    """A rejected document puts the student at 'needs re-upload'; once none is left rejected they go back to uploading."""
+    if any(u.admin_review_status == "REJECTED" for u in uploads):
+        set_status(s, StudentStatus.needs_reupload)
+    elif s.status == StudentStatus.needs_reupload:
+        set_status(s, StudentStatus.uploading)

@@ -9,7 +9,7 @@ os.environ["AV_DATABASE_URL"] = os.environ.get("AV_TEST_DATABASE_URL") or "sqlit
 os.environ["AV_ENV"] = "test"
 os.environ["AV_EMAIL_BACKEND"] = "console"
 os.environ["AV_UPLOAD_DIR"] = tempfile.mkdtemp()
-os.environ["GEMINI_API_KEY"] = ""
+os.environ["GROQ_API_KEY"] = ""
 os.environ["AV_SUPERADMIN_EMAIL"] = "boss@example.org"
 os.environ["AV_SUPERADMIN_PASSWORD"] = "Sup3rSecret!pw"
 

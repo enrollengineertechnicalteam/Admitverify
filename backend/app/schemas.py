@@ -279,10 +279,28 @@ class DocOut(BaseModel):
     status: str  # uploaded | extracted | verified | mismatch | failed
     remarks: str | None
     quality_score: float | None
+    quality_warning: str | None = None  # set when the scan is very blurry or unreadable
     uploaded_at: datetime
+    admin_review_status: Literal["PENDING", "APPROVED", "REJECTED"] = "PENDING"
+    rejection_reason: str | None = None  # the admin's query, shown to the student
+    reviewed_at: datetime | None = None
     extracted: dict | None = None
     matrix: list[dict] = []
     flags: list[str] = []
+
+
+class ReviewIn(BaseModel):
+    action: Literal["APPROVE", "REJECT"]
+    query_reason: str | None = Field(default=None, max_length=1000, validate_default=True)
+
+    @field_validator("query_reason")
+    @classmethod
+    def _reason(cls, v: str | None, info) -> str | None:
+        if info.data.get("action") != "REJECT":
+            return None  # approving clears any earlier query
+        if not (v or "").strip():
+            raise ValueError("Enter the query or reason the student should see.")
+        return v.strip()
 
 
 class SlotOut(BaseModel):

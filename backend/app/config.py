@@ -46,11 +46,11 @@ class Settings(BaseSettings):
     # False: the student must also hold the session cookie from the /s/<token> code sign-in.
     direct_portal_access: bool = Field(True, validation_alias=AliasChoices("DIRECT_PORTAL_ACCESS", "AV_DIRECT_PORTAL_ACCESS"))
 
-    # Documents and Gemini extraction
+    # Documents and Groq vision extraction
     upload_dir: str = "uploads"
     max_upload_mb: int = 10
-    gemini_api_key: str = Field("", validation_alias=AliasChoices("GEMINI_API_KEY", "AV_GEMINI_API_KEY"))
-    gemini_model: str = Field("gemini-2.5-flash", validation_alias=AliasChoices("GEMINI_MODEL", "AV_GEMINI_MODEL"))
+    groq_api_key: str = Field("", validation_alias=AliasChoices("GROQ_API_KEY", "AV_GROQ_API_KEY"))
+    groq_model: str = Field("qwen/qwen3.8-27b", validation_alias=AliasChoices("GROQ_MODEL", "AV_GROQ_MODEL"))
 
     # Bootstrap super admin (used by `python -m app.seed`)
     superadmin_email: str = "admin@example.org"

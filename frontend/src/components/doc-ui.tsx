@@ -60,6 +60,43 @@ export function Matrix({ rows }: { rows: MatrixRow[] }) {
   );
 }
 
+/** The admin's manual decision. The student sees plain wording; the admin sees who decided it was manual. */
+export function ReviewBadge({ doc, admin }: { doc: Doc; admin?: boolean }) {
+  if (doc.admin_review_status === "PENDING") return null;
+  const approved = doc.admin_review_status === "APPROVED";
+  return (
+    <span className={cx("inline-flex whitespace-nowrap rounded border px-2 py-0.5 text-xs font-semibold", approved ? "border-stamp bg-stamp text-white" : "border-seal bg-seal text-white")}>
+      {approved ? (admin ? "Approved (Manual)" : "Approved") : admin ? "Rejected" : "Rejected — Query Raised"}
+    </span>
+  );
+}
+
+/** A manual decision replaces the AI/rules status for the student; the admin keeps both. */
+export function DocStateBadge({ doc }: { doc: Doc }) {
+  return doc.admin_review_status === "PENDING" ? <DocBadge status={doc.status} /> : <ReviewBadge doc={doc} />;
+}
+
+/** The query the admin sent when rejecting, highlighted under the document row. */
+export function QueryAlert({ doc }: { doc: Doc }) {
+  if (doc.admin_review_status !== "REJECTED" || !doc.rejection_reason) return null;
+  return (
+    <div role="alert" className="mt-3 rounded-md border border-seal/40 bg-seal-soft px-3 py-2 text-sm text-seal">
+      <span className="font-semibold">Admin Query: </span>
+      {doc.rejection_reason}
+    </div>
+  );
+}
+
+/** Shown right under the document name when the scan is very blurry or the AI could not read it. */
+export function QualityWarning({ doc }: { doc: Doc }) {
+  if (!doc.quality_warning) return null;
+  return (
+    <p role="alert" className="mt-0.5 text-sm font-semibold text-amber">
+      {doc.quality_warning}
+    </p>
+  );
+}
+
 export function Flags({ doc }: { doc: Doc }) {
   if (doc.flags.length === 0) return null;
   return (

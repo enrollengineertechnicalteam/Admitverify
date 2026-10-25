@@ -44,10 +44,10 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       AV_SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
-      # Student documents and Gemini extraction (Button A needs a key from https://aistudio.google.com/apikey).
+      # Student documents and AI extraction (Button 1 needs a Groq key from https://console.groq.com/keys).
       AV_UPLOAD_DIR: /app/uploads
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-qwen/qwen3.8-27b}
       # true: /portal/<token> opens without the 6-digit code (demo). false: the code sign-in is required first.
       DIRECT_PORTAL_ACCESS: ${DIRECT_PORTAL_ACCESS:-true}
       AV_SUPERADMIN_EMAIL: ${AV_SUPERADMIN_EMAIL:-admin@example.org}

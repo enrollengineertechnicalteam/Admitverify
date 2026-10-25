@@ -8,12 +8,14 @@ export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
 }
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "success" | "seal";
 const variants: Record<Variant, string> = {
   primary: "bg-ink text-white hover:bg-ink-deep disabled:bg-rule-strong",
   secondary: "bg-surface text-ink border border-rule-strong hover:border-ink disabled:text-muted",
   ghost: "text-ink hover:bg-ink-soft disabled:text-muted",
   danger: "bg-surface text-seal border border-seal/40 hover:bg-seal-soft disabled:text-muted",
+  success: "bg-stamp text-white hover:bg-stamp/90 disabled:bg-rule-strong",
+  seal: "bg-seal text-white hover:bg-seal/90 disabled:bg-rule-strong",
 };
 
 export function Button({

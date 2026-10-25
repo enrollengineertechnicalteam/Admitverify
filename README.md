@@ -139,18 +139,24 @@ Every state-changing request must send the header `X-AV-CSRF: 1` (the web app do
    and open it in another tab to act as the student.
 2. **Student** (`/portal/<token>`): the checklist follows the registration (SSC, HSC, LC always; CET/JEE if marks were entered;
    caste + caste validity unless General; defence / PWD certificates for those quotas). PDF/JPG/PNG only; page 1 of a PDF is rendered
-   with PyMuPDF, then OpenCV rejects images under 600 px or too blurry (Laplacian variance). The same page is the live status tracker.
+   with PyMuPDF, then OpenCV measures size and blur (Laplacian variance). Unreadable files are rejected; a very blurry or tiny scan is kept and flagged "The document is very blurry, Try manualy verifying" for the admin. The same page is the live status tracker.
 3. **Admin** (student page): preview each document, then
-   - **1. Extract Data via Gemini AI** `POST /api/v1/admin/students/{id}/extract-gemini[?upload_id=]` reads the image into the fixed JSON fields;
+   - **1. Extract Data via Groq AI** `POST /api/v1/admin/students/{id}/extract-ai[?upload_id=]` (`/extract-gemini` still works) reads the image into the fixed JSON fields;
    - **2. Verify with RapidFuzz + Python Rules** `POST /api/v1/admin/students/{id}/verify-rules[?upload_id=]` makes no API calls and fills the
-     MATCH / FUZZY_MATCH / MISMATCH / MISSING matrix (name, father, DOB, board, category, marks, dates, and a cross-document identity check).
+     MATCH / FUZZY_MATCH / MISMATCH / MISSING matrix (name, father, board, HSC/CET/JEE marks, dates, and a cross-document identity check). The SSC marksheet checks only name and board (no father, DOB or marks); DOB is checked on the LC, and father on the other documents. Caste and validity certificates must state the full form of the category the admin registered (e.g. "Maratha - Socially and Educationally Backward Class" for SEBC); abbreviations alone do not verify.
+
+4. **Manual review** (each document card): **Approve** or **Reject** with a query for the student
+   (`POST /api/v1/admin/students/{id}/uploads/{upload_id}/review`, body `{"action": "APPROVE" | "REJECT", "query_reason": "..."}`).
+   Approving always works, even on a document the AI or the rules flagged or that was rejected earlier, and clears the query. A rejection
+   needs a non-empty reason, which the student sees as "Admin Query: ..." on `/portal/<token>`. Re-uploading starts the document as
+   pending again. Any rejected document shows the student as "Action Required / Query Raised" and as "needs re-upload" on the dashboard.
 
 Settings (environment variables or a `.env` next to `docker-compose.yml`):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | empty | Required for button 1 (returns 503 without it) |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Any Gemini model that supports structured output |
+| `GROQ_API_KEY` | empty | Required for button 1 (returns 503 without it); create one at https://console.groq.com/keys |
+| `GROQ_MODEL` | `qwen/qwen3.8-27b` | Any Groq vision model that supports JSON mode |
 | `DIRECT_PORTAL_ACCESS` | `true` | `false` makes the student confirm the emailed 6-digit code (`/s/<token>`) before `/portal` works |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_USE_TLS` | Mailpit | Gmail: `smtp.gmail.com`, `587`, your address, an app password, `true` |
 | `AV_UPLOAD_DIR` | `uploads` (`/app/uploads` in Docker, a named volume) | Where uploaded files are stored |

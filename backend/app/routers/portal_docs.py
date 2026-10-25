@@ -17,7 +17,7 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_student
-from ..documents import checklist, current_uploads, doc_out, overall_status
+from ..documents import checklist, current_uploads, doc_out, overall_status, sync_student_status
 from ..models import InviteToken, Student, StudentStatus, Upload
 from ..precheck import ALLOWED, QualityError, analyse
 from ..ratelimit import client_ip, limiter
@@ -82,9 +82,11 @@ def upload(
     if len(data) > cfg.max_upload_mb * 1024 * 1024:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"The file is over {cfg.max_upload_mb} MB.")
     try:
-        png, pages, blur, warning = analyse(data, ext)
+        png, pages, blur, blurry, warning = analyse(data, ext)
     except QualityError as e:
         raise HTTPException(422, str(e))
+    if blurry:
+        warning = "This scan is very blurry. It was saved, but a sharper copy will verify better."
 
     key = f"{s.id}/{uuid.uuid4()}{ext}"
     path = Path(cfg.upload_dir) / key
@@ -97,12 +99,14 @@ def upload(
         old.is_current = False
     up = Upload(
         student_id=s.id, doc_key=doc_key, file_key=key, filename=(file.filename or "")[:255], content_type=ALLOWED[ext],
-        pages=pages, quality_score=blur, remarks=warning,
+        pages=pages, quality_score=blur, is_blurry=blurry, remarks=None if blurry else warning,
     )
     db.add(up)
+    db.flush()
     if s.status in (StudentStatus.invited, StudentStatus.link_opened):
         set_status(s, StudentStatus.uploading)
+    sync_student_status(s, current_uploads(db, s.id))  # the rejected file is no longer current, so a pending query is cleared
     audit(db, request, action="document.uploaded", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id,
-          detail={"doc_key": doc_key, "blur": blur})
+          detail={"doc_key": doc_key, "blur": blur, "very_blurry": blurry})
     db.commit()
     return UploadOut(**doc_out(up).model_dump(), warning=warning)

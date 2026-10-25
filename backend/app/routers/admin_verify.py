@@ -1,4 +1,4 @@
-"""Admin side of the document pipeline: preview, Button A (Gemini extraction), Button B (rule check), copy link."""
+"""Admin side of the document pipeline: preview, Button 1 (AI extraction), Button B (rule check), copy link."""
 
 from __future__ import annotations
 
@@ -6,15 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from .. import gemini, verify
+from .. import verify, vision
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..documents import current_uploads, doc_out, image_mime, image_path
+from ..documents import current_uploads, doc_out, image_mime, image_path, overall_status, sync_student_status
 from ..models import AppUser, Student, Upload
-from ..schemas import DocOut
+from ..schemas import DocOut, ReviewIn
 from ..security import invite_token_for
-from ..services import invite_state, latest_invite, portal_link
+from ..services import invite_state, latest_invite, now, portal_link
 from .students import _load
 
 router = APIRouter(prefix="/admin/students/{student_id}", tags=["verification"])
@@ -53,18 +53,20 @@ def document_file(student_id: str, upload_id: str, actor: AppUser = Depends(curr
     return FileResponse(image_path(up), media_type=image_mime(up), headers={"Content-Disposition": "inline"})
 
 
-@router.post("/extract-gemini", response_model=list[DocOut])
-def extract_gemini(student_id: str, request: Request, upload_id: str | None = None, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+@router.post("/extract-ai", response_model=list[DocOut])
+@router.post("/extract-gemini", response_model=list[DocOut], include_in_schema=False)  # old name, kept so existing callers keep working
+def extract_ai(student_id: str, request: Request, upload_id: str | None = None, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
     for up in _targets(db, s, upload_id):
         try:
-            ex = gemini.extract(image_path(up).read_bytes(), image_mime(up))
-        except gemini.GeminiNotConfigured as e:
+            ex = vision.extract(image_path(up).read_bytes(), image_mime(up), up.doc_key)
+        except vision.VisionNotConfigured as e:
             raise HTTPException(503, str(e))
         except Exception as e:  # noqa: BLE001 — API/parse errors are recorded on the document
-            up.status, up.remarks = "failed", f"Gemini extraction failed: {e}"[:500]
+            up.status, up.remarks = "failed", f"AI extraction failed: {e}"[:500]
             continue
         up.extracted_json, up.verify_json, up.status, up.remarks = ex.model_dump(), None, "extracted", None
+        up.is_blurry = up.is_blurry or vision.looks_unreadable(ex)
     audit(db, request, action="document.extracted", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id,
           detail={"upload_id": upload_id})
     db.commit()
@@ -77,7 +79,7 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
     all_ups = current_uploads(db, s.id)
     docs = {u.doc_key: u.extracted_json for u in all_ups if u.extracted_json}
     if not docs:
-        raise HTTPException(409, "Run Gemini extraction first.")
+        raise HTTPException(409, "Run AI extraction first.")
     # The cross-document check needs every extracted document, but only the requested ones are updated.
     results = verify.run_rules(
         {
@@ -96,3 +98,23 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
           detail={"upload_id": upload_id})
     db.commit()
     return [doc_out(u) for u in all_ups]
+
+
+@router.post("/uploads/{upload_id}/review", response_model=list[DocOut])
+def review_document(student_id: str, upload_id: str, body: ReviewIn, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    """Manual decision. Approve works on any document, including one the AI or the rules flagged or an admin rejected earlier."""
+    s = _load(db, student_id, actor)
+    up = db.get(Upload, upload_id)
+    if not up or up.student_id != s.id or not up.is_current or not up.doc_key:
+        raise HTTPException(404, "No such document.")
+    approve = body.action == "APPROVE"
+    up.admin_review_status = "APPROVED" if approve else "REJECTED"
+    up.rejection_reason = None if approve else body.query_reason
+    up.reviewed_at, up.reviewed_by_id = now(), actor.id
+    ups = current_uploads(db, s.id)
+    sync_student_status(s, ups)
+    audit(db, request, action="document.approved" if approve else "document.rejected", actor_type="user", actor_id=actor.id,
+          entity="student", entity_id=s.id,
+          detail={"upload_id": up.id, "doc_key": up.doc_key, "reason": up.rejection_reason, "overall": overall_status(s, ups)})
+    db.commit()
+    return [doc_out(u) for u in ups]

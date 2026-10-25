@@ -144,7 +144,11 @@ export interface Doc {
   status: DocStatus;
   remarks: string | null;
   quality_score: number | null;
+  quality_warning: string | null;
   uploaded_at: string;
+  admin_review_status: "PENDING" | "APPROVED" | "REJECTED";
+  rejection_reason: string | null;
+  reviewed_at: string | null;
   extracted: Record<string, string | number | null> | null;
   matrix: MatrixRow[];
   flags: string[];

@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { DocBadge, Flags, Matrix } from "@/components/doc-ui";
+import { DocStateBadge, Flags, Matrix, QualityWarning, QueryAlert } from "@/components/doc-ui";
 import { StudentFrame } from "@/components/student-frame";
 import { cx, Notice, Spinner } from "@/components/ui";
 import { api, ApiError, type Portal } from "@/lib/api";
 
-const overallTone = (s: string) => (s.startsWith("Verified") ? "text-stamp" : s.startsWith("Mismatch") ? "text-seal" : "text-ink");
+const overallTone = (s: string) => (s.startsWith("Verified") ? "text-stamp" : s.startsWith("Mismatch") || s.startsWith("Action Required") ? "text-seal" : "text-ink");
 
 export default function PortalPage() {
   const { token } = useParams<{ token: string }>();
@@ -92,10 +92,12 @@ export default function PortalPage() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="font-semibold">{label}</h2>
+                  {u && <QualityWarning doc={u} />}
                   <p className="text-xs text-muted">{u ? u.filename : "Not uploaded yet"}</p>
                 </div>
-                {u ? <DocBadge status={u.status} /> : <span className="rounded border border-rule px-2 py-0.5 text-xs font-semibold text-muted">Required</span>}
+                {u ? <DocStateBadge doc={u} /> : <span className="rounded border border-rule px-2 py-0.5 text-xs font-semibold text-muted">Required</span>}
               </div>
+              {u && <QueryAlert doc={u} />}
               {u && <div className="mt-2"><Flags doc={u} /></div>}
               {u?.remarks && <p className={cx("mt-2 text-sm", u.status === "uploaded" ? "text-amber" : "text-seal")}>{u.remarks}</p>}
               {u && u.matrix.length > 0 && (
@@ -120,12 +122,12 @@ export default function PortalPage() {
                   htmlFor={`file-${key}`}
                   className={cx(
                     "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-md px-4 text-sm font-semibold focus-within:outline",
-                    u ? "border border-rule-strong bg-surface text-ink" : "bg-ink text-white",
+                    u && u.admin_review_status !== "REJECTED" ? "border border-rule-strong bg-surface text-ink" : "bg-ink text-white",
                     busy !== null && "pointer-events-none opacity-60",
                   )}
                 >
                   {busy === key && <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
-                  {busy === key ? "Checking the scan" : u ? "Replace file" : "Choose file"}
+                  {busy === key ? "Checking the scan" : u?.admin_review_status === "REJECTED" ? "Re-upload Document" : u ? "Replace file" : "Choose file"}
                 </label>
               </div>
             </li>

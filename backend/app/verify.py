@@ -1,4 +1,4 @@
-"""Button B: compare what Gemini extracted with what the counsellor registered. Pure Python, no API calls.
+"""Button B: compare what the AI extracted with what the counsellor registered. Pure Python, no API calls.
 
 Each document gets a matrix of rows {field, label, registered, extracted, status, score, remark}
 with status MATCH | FUZZY_MATCH | MISMATCH | MISSING, plus flags (EXPIRED, CROSS_DOC_IDENTITY_MISMATCH).
@@ -11,13 +11,15 @@ from datetime import date
 
 from rapidfuzz import fuzz
 
-HONORIFICS = {"KUMAR", "KUMARI", "SHRI", "SMT", "MR", "MS"}
+HONORIFICS = {"KUMAR", "KUMARI", "SHRI", "SMT", "MR", "MS", "LATE"}
 FUZZY_MIN = 85
 OK = ("MATCH", "FUZZY_MATCH")
 
-# Which comparisons are mandatory per checklist slot; others run only if Gemini found the field.
+# Which comparisons are mandatory per checklist slot; others run only if the extractor found the field.
 REQUIRED = {
-    "ssc": ("name", "father", "dob", "board", "marks"),
+    # The SSC marksheet is checked for name and board only: it often prints no DOB or father, and its marks are not verified.
+    # DOB is anchored on the LC.
+    "ssc": ("name", "board"),
     "hsc": ("name", "board", "marks"),
     "lc": ("name", "father", "dob"),
     "cet_jee": ("name", "marks"),
@@ -31,17 +33,18 @@ LABELS = {
     "category": "Category", "marks": "Marks", "issue_date": "Issue date", "valid_till": "Valid till",
     "cross_doc": "Same student as SSC marksheet",
 }
-# shortcut: first match wins and the list covers Maharashtra's usual wording only; add patterns as new spellings appear.
-CATEGORY_PATTERNS = [
-    (r"\bSEBC\b|SOCIALLY AND EDUCATIONALLY", "SEBC"),
-    (r"\bSBC\b|SPECIAL BACKWARD", "SBC"),
-    (r"\bVJNT\b|\bVJ\b|\bNT\b|\bDT\b|VIMUKTA|NOMADIC|DENOTIFIED", "VJNT"),
-    (r"\bOBC\b|OTHER BACKWARD", "OBC"),
-    (r"\bSC\b|SCHEDULED CASTE", "SC"),
-    (r"\bST\b|SCHEDULED TRIBE", "ST"),
-    (r"\bEWS\b|ECONOMICALLY WEAK", "EWS"),
-    (r"\bGENERAL\b|\bOPEN\b", "General"),
-]
+# Caste and validity certificates state the category in full, so only the full form of the category the admin
+# registered counts; an abbreviation such as OBC or SC alone does not verify.
+FULL_FORMS = {
+    "OBC": ["Other Backward Class", "Other Backward Classes"],
+    "SEBC": ["Socially and Educationally Backward Class", "Socially and Educationally Backward Classes"],
+    "SBC": ["Special Backward Category", "Special Backward Class"],
+    "VJNT": ["Vimukta Jati", "Denotified Tribe", "Nomadic Tribe"],
+    "SC": ["Scheduled Caste"],
+    "ST": ["Scheduled Tribe"],
+    "EWS": ["Economically Weaker Section", "Economically Weaker Sections"],
+}
+CATEGORY_MIN = 90
 
 
 def name_tokens(s: str | None) -> list[str]:
@@ -57,17 +60,34 @@ def name_match(a: str | None, b: str | None) -> tuple[str, int]:
         return "MATCH", 100
     ja, jb = " ".join(ta), " ".join(tb)
     score = round(max(fuzz.token_sort_ratio(ja, jb), fuzz.token_set_ratio(ja, jb)))
+    if sorted(ta) != sorted(tb):
+        score = min(score, 99)  # only identical names score 100
     return ("FUZZY_MATCH" if score >= FUZZY_MIN else "MISMATCH"), score
 
 
-def father_match(registered: str | None, ex_father: str | None, ex_name: str | None) -> tuple[str, int]:
+def _father_vs(reg: list[str], ex: list[str], student: list[str]) -> tuple[str, int]:
+    if not reg or not ex:
+        return "MISSING", 0
+    given = round(max(fuzz.ratio(reg[0], t) for t in ex))
+    if given >= 90 and all(t in student for t in reg[1:]):  # any extra registered token is just the student's surname
+        return "MATCH", given
+    short, long_ = sorted((set(reg), set(ex)), key=len)
+    if short <= long_:  # "Mahesh" or "Mahesh Patil" inside "Mahesh Krishna Patil"
+        return "MATCH", 100
+    status, score = name_match(" ".join(reg), " ".join(ex))
+    return ("MATCH" if score >= 95 else status), score
+
+
+def father_match(registered: str | None, ex_father: str | None, ex_name: str | None, student_name: str | None = None) -> tuple[str, int]:
+    reg, student = name_tokens(registered), name_tokens(student_name)
     if name_tokens(ex_father):
-        return name_match(registered, ex_father)
+        return _father_vs(reg, name_tokens(ex_father), student)
     toks = name_tokens(ex_name)
     if len(toks) < 3:
         return "MISSING", 0
     # The father's name is the middle token in "FIRST FATHER SURNAME" and the last in "SURNAME FIRST FATHER".
-    return max((name_match(registered, t) for t in (toks[1], toks[-1])), key=lambda r: r[1])
+    rank = {"MATCH": 2, "FUZZY_MATCH": 1, "MISMATCH": 0, "MISSING": -1}
+    return max((_father_vs(reg, [t], student) for t in (toks[1], toks[-1])), key=lambda r: (rank[r[0]], r[1]))
 
 
 def norm_board(s: str | None) -> str | None:
@@ -83,9 +103,16 @@ def norm_board(s: str | None) -> str | None:
     return "Other"
 
 
-def norm_category(s: str | None) -> str | None:
-    t = (s or "").upper()
-    return next((code for pat, code in CATEGORY_PATTERNS if re.search(pat, t)), None)
+def norm_text(s: str | None) -> str:
+    letters = "".join(c if c.isalpha() else " " for c in (s or "").upper().replace("&", " AND "))
+    return " ".join(letters.split())
+
+
+def form_score(forms: list[str], text: str | None) -> int:
+    """How well the text contains one of the full forms (a text shorter than a form must match it whole)."""
+    t = norm_text(text)
+    scores = [fuzz.partial_ratio(norm_text(f), t) if len(t) >= len(norm_text(f)) else fuzz.ratio(norm_text(f), t) for f in forms]
+    return round(max(scores)) if t else 0
 
 
 def parse_date(s: str | None) -> date | None:
@@ -111,11 +138,11 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     status, score = name_match(student["name"], ex.get("extracted_student_name"))
     rows.append(_row("name", student["name"], ex.get("extracted_student_name"), status, score))
 
-    if "father" in want or ex.get("extracted_father_name"):
-        status, score = father_match(student["father_name"], ex.get("extracted_father_name"), ex.get("extracted_student_name"))
+    if doc_key != "ssc" and ("father" in want or ex.get("extracted_father_name")):
+        status, score = father_match(student["father_name"], ex.get("extracted_father_name"), ex.get("extracted_student_name"), student["name"])
         rows.append(_row("father", student["father_name"], ex.get("extracted_father_name") or ex.get("extracted_student_name"), status, score))
 
-    if "dob" in want or ex.get("extracted_dob"):
+    if doc_key != "ssc" and ("dob" in want or ex.get("extracted_dob")):
         got = parse_date(ex.get("extracted_dob"))
         status = "MISSING" if not ex.get("extracted_dob") else "MATCH" if got == student["dob"] else "MISMATCH"
         rows.append(_row("dob", student["dob"], ex.get("extracted_dob"), status))
@@ -125,14 +152,25 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
         status = "MISSING" if got is None else "MATCH" if got == student["board"] else "MISMATCH"
         rows.append(_row("board", student["board"], got or ex.get("extracted_board_or_authority"), status))
 
-    if "category" in want:
-        got = norm_category(ex.get("extracted_caste_category"))
-        status = "MISSING" if got is None else "MATCH" if got == student["category"] else "MISMATCH"
-        rows.append(_row("category", student["category"], got or ex.get("extracted_caste_category"), status))
+    if "category" in want and student["category"] in FULL_FORMS:
+        raw, code = ex.get("extracted_caste_category"), student["category"]
+        expected = FULL_FORMS[code][0]
+        scores = {c: form_score(forms, raw) for c, forms in FULL_FORMS.items()}
+        others = {c: sc for c, sc in scores.items() if c != code}
+        if not norm_text(raw):
+            rows.append(_row("category", expected, raw, "MISSING"))
+        elif scores[code] >= CATEGORY_MIN and scores[code] >= max(others.values()):
+            rows.append(_row("category", expected, raw, "MATCH" if scores[code] == 100 else "FUZZY_MATCH", scores[code]))
+        else:
+            remark = f"Full form '{expected}' (for registered category {code}) not found in document; abbreviations are not accepted."
+            said = max(others, key=others.get)
+            if others[said] >= CATEGORY_MIN:
+                remark += f" The document says {FULL_FORMS[said][0]}."
+            rows.append(_row("category", expected, raw, "MISMATCH", scores[code], remark))
 
     if "marks" in want:
         registered = {
-            "ssc": [student["ssc_total_marks"]], "hsc": [student["hsc_total_marks"]],
+            "hsc": [student["hsc_total_marks"]],
             "cet_jee": [m for m in (student["cet_marks"], student["jee_marks"]) if m is not None],
         }[doc_key]
         found = [m for m in (ex.get("extracted_marks_obtained"), ex.get("extracted_total_marks_or_percentage")) if m is not None]
@@ -166,10 +204,8 @@ def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
         reasons = []
         if name_match(anchor["extracted_student_name"], ex["extracted_student_name"])[0] == "MISMATCH":
             reasons.append("name differs")
-        if name_tokens(anchor.get("extracted_father_name")) and name_tokens(ex.get("extracted_father_name")) \
-                and name_match(anchor["extracted_father_name"], ex["extracted_father_name"])[0] == "MISMATCH":
-            reasons.append("father's name differs")
-        if anchor.get("extracted_dob") and ex.get("extracted_dob") and anchor["extracted_dob"] != ex["extracted_dob"]:
+        lc_dob = (docs.get("lc") or {}).get("extracted_dob")  # the SSC may not print a DOB, so the LC is the anchor
+        if key != "lc" and lc_dob and ex.get("extracted_dob") and lc_dob != ex["extracted_dob"]:
             reasons.append("date of birth differs")
         out[key] = _row("cross_doc", None, None, "MISMATCH" if reasons else "MATCH", remark=", ".join(reasons) or None)
         out[key]["flag"] = "CROSS_DOC_IDENTITY_MISMATCH" if reasons else None
@@ -177,7 +213,7 @@ def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
 
 
 def run_rules(student: dict, docs: dict[str, dict], today: date | None = None) -> dict[str, dict]:
-    """docs: doc_key -> Gemini JSON. Returns doc_key -> {rows, flags, ok}."""
+    """docs: doc_key -> extracted JSON. Returns doc_key -> {rows, flags, ok}."""
     today = today or date.today()
     cross = cross_check(docs)
     results = {}
