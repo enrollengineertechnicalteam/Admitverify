@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useAdmin } from "@/components/admin-shell";
-import { StudentForm, toPayload } from "@/components/student-form";
+import { CopyLinkButton } from "@/components/copy-link";
+import { DocVerify } from "@/components/doc-verify";
+import { StudentForm, toPayload, valuesFromStudent } from "@/components/student-form";
 import { Button, cx, Notice, Spinner, StatusBadge } from "@/components/ui";
 import { ApiError, INVITE_LABEL, STATUS_LABEL, STATUS_ORDER, type Activity, type StudentDetail } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtMobile, relative } from "@/lib/format";
@@ -20,6 +22,9 @@ const ACTION_TEXT: Record<string, string> = {
   "otp.sent": "Sign-in code emailed",
   "otp.failed": "Entered a wrong sign-in code",
   "otp.verified": "Signed in with the code",
+  "document.uploaded": "Uploaded a document",
+  "document.extracted": "Gemini extraction run",
+  "document.verified": "Rule verification run",
 };
 
 function describe(a: Activity) {
@@ -112,17 +117,20 @@ export default function StudentPage() {
           <section className="rounded-lg border border-rule bg-surface">
             <div className="flex items-center justify-between border-b border-rule px-5 py-3">
               <h2 className="font-semibold">Registration details</h2>
-              {editable && !editing && (
-                <button className="text-sm font-semibold text-ink hover:underline" onClick={() => setEditing(true)}>
-                  Edit
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                <CopyLinkButton studentId={s.id} onError={setError} />
+                {editable && !editing && (
+                  <button className="text-sm font-semibold text-ink hover:underline" onClick={() => setEditing(true)}>
+                    Edit
+                  </button>
+                )}
+              </div>
             </div>
             {editing ? (
               <div className="p-5">
                 <StudentForm
                   showYear={false}
-                  initial={{ name: s.name, email: s.email, mobile: s.mobile, dob: s.dob, year_id: "", counsellor_id: s.counsellor.id }}
+                  initial={valuesFromStudent(s)}
                   submitLabel="Save changes"
                   onSubmit={async (v) => {
                     const before = s.email;
@@ -138,33 +146,33 @@ export default function StudentPage() {
               </div>
             ) : (
               <dl className="grid gap-x-6 gap-y-4 p-5 text-[15px] sm:grid-cols-2">
-                <div>
-                  <dt className="text-sm text-muted">Email</dt>
-                  <dd className="break-all">{s.email}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted">Mobile</dt>
-                  <dd className="tabular">{fmtMobile(s.mobile)}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted">Date of birth</dt>
-                  <dd className="tabular">{fmtDate(s.dob)}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted">Counsellor</dt>
-                  <dd>{s.counsellor.name}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted">Category</dt>
-                  <dd>{s.category ?? <span className="text-muted">Not chosen yet</span>}</dd>
-                </div>
-                <div>
-                  <dt className="text-sm text-muted">Registered</dt>
-                  <dd>{fmtDateTime(s.created_at)}</dd>
-                </div>
+                {(
+                  [
+                    ["Father's name", s.father_name],
+                    ["Date of birth", fmtDate(s.dob)],
+                    ["Board", s.board],
+                    ["Category", s.category],
+                    ["Quotas", [s.defence_quota && "Defence", s.pwd_quota && "PWD"].filter(Boolean).join(", ") || "None"],
+                    ["Email", s.email],
+                    ["Mobile", fmtMobile(s.mobile)],
+                    ["SSC marks", s.ssc_total_marks],
+                    ["HSC marks", s.hsc_total_marks],
+                    ["CET marks", s.cet_marks],
+                    ["JEE marks", s.jee_marks],
+                    ["Counsellor", s.counsellor.name],
+                    ["Registered", fmtDateTime(s.created_at)],
+                  ] as [string, string | number | null][]
+                ).map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-sm text-muted">{k}</dt>
+                    <dd className="break-words">{v ?? "—"}</dd>
+                  </div>
+                ))}
               </dl>
             )}
           </section>
+
+          <DocVerify studentId={s.id} />
 
           <section className="rounded-lg border border-rule bg-surface">
             <h2 className="border-b border-rule px-5 py-3 font-semibold">Activity</h2>

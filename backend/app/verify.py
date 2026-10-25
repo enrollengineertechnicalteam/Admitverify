@@ -1,0 +1,197 @@
+"""Button B: compare what Gemini extracted with what the counsellor registered. Pure Python, no API calls.
+
+Each document gets a matrix of rows {field, label, registered, extracted, status, score, remark}
+with status MATCH | FUZZY_MATCH | MISMATCH | MISSING, plus flags (EXPIRED, CROSS_DOC_IDENTITY_MISMATCH).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from rapidfuzz import fuzz
+
+HONORIFICS = {"KUMAR", "KUMARI", "SHRI", "SMT", "MR", "MS"}
+FUZZY_MIN = 85
+OK = ("MATCH", "FUZZY_MATCH")
+
+# Which comparisons are mandatory per checklist slot; others run only if Gemini found the field.
+REQUIRED = {
+    "ssc": ("name", "father", "dob", "board", "marks"),
+    "hsc": ("name", "board", "marks"),
+    "lc": ("name", "father", "dob"),
+    "cet_jee": ("name", "marks"),
+    "caste": ("name", "category"),
+    "caste_validity": ("name", "category"),
+    "defence": ("name",),
+    "pwd": ("name",),
+}
+LABELS = {
+    "name": "Student name", "father": "Father's name", "dob": "Date of birth", "board": "Board",
+    "category": "Category", "marks": "Marks", "issue_date": "Issue date", "valid_till": "Valid till",
+    "cross_doc": "Same student as SSC marksheet",
+}
+# shortcut: first match wins and the list covers Maharashtra's usual wording only; add patterns as new spellings appear.
+CATEGORY_PATTERNS = [
+    (r"\bSEBC\b|SOCIALLY AND EDUCATIONALLY", "SEBC"),
+    (r"\bSBC\b|SPECIAL BACKWARD", "SBC"),
+    (r"\bVJNT\b|\bVJ\b|\bNT\b|\bDT\b|VIMUKTA|NOMADIC|DENOTIFIED", "VJNT"),
+    (r"\bOBC\b|OTHER BACKWARD", "OBC"),
+    (r"\bSC\b|SCHEDULED CASTE", "SC"),
+    (r"\bST\b|SCHEDULED TRIBE", "ST"),
+    (r"\bEWS\b|ECONOMICALLY WEAK", "EWS"),
+    (r"\bGENERAL\b|\bOPEN\b", "General"),
+]
+
+
+def name_tokens(s: str | None) -> list[str]:
+    return [t for t in re.findall(r"[A-Z]+", (s or "").upper()) if t not in HONORIFICS]
+
+
+def name_match(a: str | None, b: str | None) -> tuple[str, int]:
+    """Order-insensitive, so SURNAME FIRST FATHER equals FIRST FATHER SURNAME."""
+    ta, tb = name_tokens(a), name_tokens(b)
+    if not ta or not tb:
+        return "MISSING", 0
+    if sorted(ta) == sorted(tb):
+        return "MATCH", 100
+    ja, jb = " ".join(ta), " ".join(tb)
+    score = round(max(fuzz.token_sort_ratio(ja, jb), fuzz.token_set_ratio(ja, jb)))
+    return ("FUZZY_MATCH" if score >= FUZZY_MIN else "MISMATCH"), score
+
+
+def father_match(registered: str | None, ex_father: str | None, ex_name: str | None) -> tuple[str, int]:
+    if name_tokens(ex_father):
+        return name_match(registered, ex_father)
+    toks = name_tokens(ex_name)
+    if len(toks) < 3:
+        return "MISSING", 0
+    # The father's name is the middle token in "FIRST FATHER SURNAME" and the last in "SURNAME FIRST FATHER".
+    return max((name_match(registered, t) for t in (toks[1], toks[-1])), key=lambda r: r[1])
+
+
+def norm_board(s: str | None) -> str | None:
+    t = (s or "").lower()
+    if not t.strip():
+        return None
+    if "maharashtra" in t:
+        return "Maharashtra State Board"
+    if "cbse" in t or "central board of secondary" in t:
+        return "CBSE"
+    if re.search(r"icse|cisce|indian certificate of secondary|council for the indian school", t):
+        return "ICSE"
+    return "Other"
+
+
+def norm_category(s: str | None) -> str | None:
+    t = (s or "").upper()
+    return next((code for pat, code in CATEGORY_PATTERNS if re.search(pat, t)), None)
+
+
+def parse_date(s: str | None) -> date | None:
+    try:
+        return date.fromisoformat((s or "").strip())
+    except ValueError:
+        return None
+
+
+def _row(field: str, registered, extracted, status: str, score: int | None = None, remark: str | None = None) -> dict:
+    return {
+        "field": field, "label": LABELS[field], "registered": None if registered is None else str(registered),
+        "extracted": None if extracted in (None, "") else str(extracted), "status": status, "score": score, "remark": remark,
+    }
+
+
+def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
+    """student: name, father_name, dob (date), board, category, ssc/hsc/cet/jee marks."""
+    want = REQUIRED[doc_key]
+    rows: list[dict] = []
+    flags: list[str] = []
+
+    status, score = name_match(student["name"], ex.get("extracted_student_name"))
+    rows.append(_row("name", student["name"], ex.get("extracted_student_name"), status, score))
+
+    if "father" in want or ex.get("extracted_father_name"):
+        status, score = father_match(student["father_name"], ex.get("extracted_father_name"), ex.get("extracted_student_name"))
+        rows.append(_row("father", student["father_name"], ex.get("extracted_father_name") or ex.get("extracted_student_name"), status, score))
+
+    if "dob" in want or ex.get("extracted_dob"):
+        got = parse_date(ex.get("extracted_dob"))
+        status = "MISSING" if not ex.get("extracted_dob") else "MATCH" if got == student["dob"] else "MISMATCH"
+        rows.append(_row("dob", student["dob"], ex.get("extracted_dob"), status))
+
+    if "board" in want:
+        got = norm_board(ex.get("extracted_board_or_authority"))
+        status = "MISSING" if got is None else "MATCH" if got == student["board"] else "MISMATCH"
+        rows.append(_row("board", student["board"], got or ex.get("extracted_board_or_authority"), status))
+
+    if "category" in want:
+        got = norm_category(ex.get("extracted_caste_category"))
+        status = "MISSING" if got is None else "MATCH" if got == student["category"] else "MISMATCH"
+        rows.append(_row("category", student["category"], got or ex.get("extracted_caste_category"), status))
+
+    if "marks" in want:
+        registered = {
+            "ssc": [student["ssc_total_marks"]], "hsc": [student["hsc_total_marks"]],
+            "cet_jee": [m for m in (student["cet_marks"], student["jee_marks"]) if m is not None],
+        }[doc_key]
+        found = [m for m in (ex.get("extracted_marks_obtained"), ex.get("extracted_total_marks_or_percentage")) if m is not None]
+        gap = min((abs(r - m) for r in registered for m in found), default=None)
+        status = "MISSING" if gap is None else "MATCH" if gap <= 0.01 else "FUZZY_MATCH" if gap <= 0.5 else "MISMATCH"
+        rows.append(_row("marks", " / ".join(f"{r:g}" for r in registered), " / ".join(f"{m:g}" for m in found), status))
+
+    issued = parse_date(ex.get("issue_date"))
+    if ex.get("issue_date"):
+        bad = issued is None or issued > today
+        rows.append(_row("issue_date", None, ex["issue_date"], "MISMATCH" if bad else "MATCH", remark="Issue date is in the future." if bad else None))
+    valid = parse_date(ex.get("valid_till_date"))
+    if ex.get("valid_till_date"):
+        expired = valid is None or valid < today
+        if expired:
+            flags.append("EXPIRED")
+        rows.append(_row("valid_till", None, ex["valid_till_date"], "MISMATCH" if expired else "MATCH", remark="EXPIRED" if expired else None))
+
+    return {"rows": rows, "flags": flags}
+
+
+def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
+    """Every document must belong to the person on the SSC marksheet (the anchor)."""
+    anchor = docs.get("ssc")
+    if not anchor or not name_tokens(anchor.get("extracted_student_name")):
+        return {}
+    out = {}
+    for key, ex in docs.items():
+        if key == "ssc" or not name_tokens(ex.get("extracted_student_name")):
+            continue
+        reasons = []
+        if name_match(anchor["extracted_student_name"], ex["extracted_student_name"])[0] == "MISMATCH":
+            reasons.append("name differs")
+        if name_tokens(anchor.get("extracted_father_name")) and name_tokens(ex.get("extracted_father_name")) \
+                and name_match(anchor["extracted_father_name"], ex["extracted_father_name"])[0] == "MISMATCH":
+            reasons.append("father's name differs")
+        if anchor.get("extracted_dob") and ex.get("extracted_dob") and anchor["extracted_dob"] != ex["extracted_dob"]:
+            reasons.append("date of birth differs")
+        out[key] = _row("cross_doc", None, None, "MISMATCH" if reasons else "MATCH", remark=", ".join(reasons) or None)
+        out[key]["flag"] = "CROSS_DOC_IDENTITY_MISMATCH" if reasons else None
+    return out
+
+
+def run_rules(student: dict, docs: dict[str, dict], today: date | None = None) -> dict[str, dict]:
+    """docs: doc_key -> Gemini JSON. Returns doc_key -> {rows, flags, ok}."""
+    today = today or date.today()
+    cross = cross_check(docs)
+    results = {}
+    for key, ex in docs.items():
+        res = verify_document(student, key, ex, today)
+        if key in cross:
+            res["rows"].append({k: v for k, v in cross[key].items() if k != "flag"})
+            if cross[key]["flag"]:
+                res["flags"].append(cross[key]["flag"])
+        res["ok"] = all(r["status"] in OK for r in res["rows"])
+        results[key] = res
+    return results
+
+
+def remarks(result: dict) -> str | None:
+    bad = [f"{r['label']}: {r['remark'] or r['status'].lower().replace('_', ' ')}" for r in result["rows"] if r["status"] not in OK]
+    return "; ".join(bad) or None

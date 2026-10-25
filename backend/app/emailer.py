@@ -92,7 +92,7 @@ def invite_email(name: str, registration_id: str, link: str, expires: datetime) 
         f"Hello {name},\n\n"
         f"Your counsellor at {org} has registered you for document pre-verification.\n"
         f"Registration ID: {registration_id}\n\n"
-        f"Open this link to start. We will email you a 6-digit code to confirm it is you:\n{link}\n\n"
+        f"Open this link to upload your documents and see their verification status:\n{link}\n\n"
         f"The link works until {exp}. Do not forward it.\n"
     )
     html = _wrap(
@@ -101,7 +101,7 @@ def invite_email(name: str, registration_id: str, link: str, expires: datetime) 
 <p>Your counsellor has registered you for document pre-verification.</p>
 <p style="font-size:15px">Registration ID: <strong>{registration_id}</strong></p>
 <p style="margin:24px 0"><a href="{escape(link)}" style="background:#213a6b;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Open my upload page</a></p>
-<p style="color:#556074;font-size:13px">We will email you a 6-digit code to confirm it is you. The link works until {exp}. Do not forward it.</p>""",
+<p style="color:#556074;font-size:13px">The same link shows your verification status. It works until {exp}. Do not forward it.</p>""",
     )
     return subject, text, html
 

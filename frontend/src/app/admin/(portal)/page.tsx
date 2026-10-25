@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAdmin } from "@/components/admin-shell";
+import { CopyLinkButton } from "@/components/copy-link";
 import { Pipeline } from "@/components/pipeline";
 import { ButtonLink, cx, Input, InviteNote, Notice, PageHeader, Select, Spinner, StatusBadge } from "@/components/ui";
 import { ApiError, STATUS_LABEL, type StudentPage, type StudentStatus } from "@/lib/api";
@@ -213,6 +214,7 @@ function Dashboard() {
                   {user.role === "super_admin" && <th className="px-4 py-2.5 font-semibold">Counsellor</th>}
                   <th className="px-4 py-2.5 font-semibold">Status</th>
                   <th className="px-4 py-2.5 font-semibold">Since</th>
+                  <th className="px-4 py-2.5 font-semibold">Upload link</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule">
@@ -238,6 +240,9 @@ function Dashboard() {
                     <td className="px-4 py-3 text-muted" title={fmtDate(s.status_changed_at)}>
                       {relative(s.status_changed_at, now)}
                     </td>
+                    <td className="px-4 py-3">
+                      <CopyLinkButton studentId={s.id} onError={setError} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -261,6 +266,9 @@ function Dashboard() {
                     <span>{relative(s.status_changed_at, now)}</span>
                   </div>
                 </Link>
+                <div className="mt-1">
+                  <CopyLinkButton studentId={s.id} onError={setError} />
+                </div>
               </li>
             ))}
           </ul>

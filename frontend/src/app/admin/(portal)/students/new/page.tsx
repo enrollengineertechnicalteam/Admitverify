@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAdmin } from "@/components/admin-shell";
+import { CopyLinkButton } from "@/components/copy-link";
 import { StudentForm, toPayload } from "@/components/student-form";
 import { Button, ButtonLink, PageHeader } from "@/components/ui";
 import type { Student } from "@/lib/api";
@@ -36,6 +37,10 @@ export default function NewStudentPage() {
             >
               Register another
             </Button>
+            <CopyLinkButton studentId={created.id} />
+            <ButtonLink href="/admin" variant="secondary">
+              Dashboard
+            </ButtonLink>
             <ButtonLink href={`/admin/students/${created.id}`}>Open student</ButtonLink>
           </div>
         </div>

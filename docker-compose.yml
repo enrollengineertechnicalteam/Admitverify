@@ -36,12 +36,23 @@ services:
       AV_DATABASE_URL: postgresql+psycopg://admitverify:admitverify@db:5432/admitverify
       AV_SECRET_KEY: ${AV_SECRET_KEY:-dev-only-change-me-0123456789abcdef0123456789abcdef}
       AV_PUBLIC_APP_URL: http://localhost:3000
+      # Mailpit by default. For Gmail set SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USE_TLS=true,
+      # SMTP_USER and SMTP_PASSWORD (an app password) in a .env file next to this one.
       AV_EMAIL_BACKEND: smtp
-      AV_SMTP_HOST: mailpit
-      AV_SMTP_PORT: "1025"
-      AV_SMTP_USE_TLS: "false"
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      AV_SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+      # Student documents and Gemini extraction (Button A needs a key from https://aistudio.google.com/apikey).
+      AV_UPLOAD_DIR: /app/uploads
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      # true: /portal/<token> opens without the 6-digit code (demo). false: the code sign-in is required first.
+      DIRECT_PORTAL_ACCESS: ${DIRECT_PORTAL_ACCESS:-true}
       AV_SUPERADMIN_EMAIL: ${AV_SUPERADMIN_EMAIL:-admin@example.org}
       AV_SUPERADMIN_PASSWORD: ${AV_SUPERADMIN_PASSWORD:-ChangeMe!2026}
+    volumes: [uploads:/app/uploads]
     ports: ["8000:8000"]
 
   web:
@@ -53,3 +64,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

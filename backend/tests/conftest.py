@@ -3,10 +3,13 @@ AV_TEST_DATABASE_URL is set (CI does this)."""
 
 import os
 import re
+import tempfile
 
 os.environ["AV_DATABASE_URL"] = os.environ.get("AV_TEST_DATABASE_URL") or "sqlite:///:memory:"
 os.environ["AV_ENV"] = "test"
 os.environ["AV_EMAIL_BACKEND"] = "console"
+os.environ["AV_UPLOAD_DIR"] = tempfile.mkdtemp()
+os.environ["GEMINI_API_KEY"] = ""
 os.environ["AV_SUPERADMIN_EMAIL"] = "boss@example.org"
 os.environ["AV_SUPERADMIN_PASSWORD"] = "Sup3rSecret!pw"
 
@@ -73,11 +76,15 @@ def last_email(to: str | None = None) -> dict:
 
 
 def link_token(email: dict) -> str:
-    return re.search(r"/s/([A-Za-z0-9_\-]+)", email["text"]).group(1)
+    return re.search(r"/(?:s|portal)/([A-Za-z0-9_\-]+)", email["text"]).group(1)
 
 
 def otp_code(email: dict) -> str:
     return re.search(r"code is (\d{6})", email["text"]).group(1)
 
 
-STUDENT = {"name": "Rahul Suresh Patil", "email": "rahul@example.com", "mobile": "+91 98765 43210", "dob": "2008-03-14"}
+STUDENT = {
+    "student_name_ssc": "Rahul Suresh Patil", "father_name": "Suresh Patil", "dob": "2008-03-14",
+    "board": "Maharashtra State Board", "category": "OBC", "email": "rahul@gmail.com", "mobile": "+91 98765 43210",
+    "ssc_total_marks": 88.4, "hsc_total_marks": 82.5,
+}

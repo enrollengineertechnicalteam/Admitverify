@@ -27,10 +27,18 @@ export interface Student {
   registration_id: string;
   name: string;
   email: string;
-  mobile: string;
+  mobile: string | null;
   dob: string;
   year_label: string;
   category: string | null;
+  father_name: string | null;
+  board: string | null;
+  defence_quota: boolean;
+  pwd_quota: boolean;
+  ssc_total_marks: number | null;
+  hsc_total_marks: number | null;
+  cet_marks: number | null;
+  jee_marks: number | null;
   counsellor: { id: string; name: string };
   status: StudentStatus;
   status_changed_at: string;
@@ -110,6 +118,45 @@ export interface Year {
   label: string;
   start_year: number;
   is_active: boolean;
+}
+
+export const BOARDS = ["Maharashtra State Board", "CBSE", "ICSE", "Other"] as const;
+export const CATEGORIES = ["General", "SEBC", "SBC", "VJNT", "OBC", "SC", "ST", "EWS"] as const;
+
+export type DocStatus = "uploaded" | "extracted" | "verified" | "mismatch" | "failed";
+export type MatrixStatus = "MATCH" | "FUZZY_MATCH" | "MISMATCH" | "MISSING";
+
+export interface MatrixRow {
+  field: string;
+  label: string;
+  registered: string | null;
+  extracted: string | null;
+  status: MatrixStatus;
+  score: number | null;
+  remark: string | null;
+}
+
+export interface Doc {
+  id: string;
+  doc_key: string;
+  label: string;
+  filename: string | null;
+  status: DocStatus;
+  remarks: string | null;
+  quality_score: number | null;
+  uploaded_at: string;
+  extracted: Record<string, string | number | null> | null;
+  matrix: MatrixRow[];
+  flags: string[];
+}
+
+export interface Portal {
+  name: string;
+  registration_id: string;
+  category: string | null;
+  board: string | null;
+  overall_status: string;
+  slots: { key: string; label: string; upload: Doc | null }[];
 }
 
 export interface Me {

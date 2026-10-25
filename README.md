@@ -132,6 +132,32 @@ Every state-changing request must send the header `X-AV-CSRF: 1` (the web app do
 | `POST /auth/otp/verify`, `POST /auth/otp/resend`, `GET /me`, `POST /me/logout` | Student |
 | `GET /admission-years`, `GET /categories`, `GET /document-types`, `GET /audit` | Admin |
 
+## Direct upload portal and 2-button verification
+
+1. **Register** a student (Gmail address required; category, board, quotas and SSC/HSC/CET/JEE marks). The student is emailed
+   `/portal/<token>`; the admin can also press **Copy Student Upload Link** on the dashboard, after registering, or on the student page
+   and open it in another tab to act as the student.
+2. **Student** (`/portal/<token>`): the checklist follows the registration (SSC, HSC, LC always; CET/JEE if marks were entered;
+   caste + caste validity unless General; defence / PWD certificates for those quotas). PDF/JPG/PNG only; page 1 of a PDF is rendered
+   with PyMuPDF, then OpenCV rejects images under 600 px or too blurry (Laplacian variance). The same page is the live status tracker.
+3. **Admin** (student page): preview each document, then
+   - **1. Extract Data via Gemini AI** `POST /api/v1/admin/students/{id}/extract-gemini[?upload_id=]` reads the image into the fixed JSON fields;
+   - **2. Verify with RapidFuzz + Python Rules** `POST /api/v1/admin/students/{id}/verify-rules[?upload_id=]` makes no API calls and fills the
+     MATCH / FUZZY_MATCH / MISMATCH / MISSING matrix (name, father, DOB, board, category, marks, dates, and a cross-document identity check).
+
+Settings (environment variables or a `.env` next to `docker-compose.yml`):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | empty | Required for button 1 (returns 503 without it) |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Any Gemini model that supports structured output |
+| `DIRECT_PORTAL_ACCESS` | `true` | `false` makes the student confirm the emailed 6-digit code (`/s/<token>`) before `/portal` works |
+| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_USE_TLS` | Mailpit | Gmail: `smtp.gmail.com`, `587`, your address, an app password, `true` |
+| `AV_UPLOAD_DIR` | `uploads` (`/app/uploads` in Docker, a named volume) | Where uploaded files are stored |
+
+Notes: the upload link is derived from the invite id and `AV_SECRET_KEY` so it can be copied again later (changing the key breaks old
+links). Extraction is sequential and synchronous; fine for a counsellor's batch, move it to the Valkey queue if it becomes slow.
+
 ## Going to staging / production
 
 Set at least: `AV_ENV=staging|prod`, a random `AV_SECRET_KEY` (the API refuses to start

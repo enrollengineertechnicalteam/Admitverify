@@ -258,8 +258,17 @@ class Student(Base):
     registration_id: Mapped[str] = mapped_column(String(32), unique=True)
     name: Mapped[str] = mapped_column(String(160))
     email: Mapped[str] = mapped_column(String(254), unique=True)
-    mobile: Mapped[str] = mapped_column(String(10), unique=True)  # 10-digit Indian mobile, no +91
+    mobile: Mapped[str | None] = mapped_column(String(10), unique=True)  # optional; 10-digit Indian mobile, no +91
     dob: Mapped[date] = mapped_column(Date)
+    father_name: Mapped[str | None] = mapped_column(String(160))
+    board: Mapped[str | None] = mapped_column(String(32))  # Maharashtra State Board | CBSE | ICSE | Other
+    caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJNT | OBC | SC | ST | EWS
+    defence_quota: Mapped[bool] = mapped_column(Boolean, default=False)
+    pwd_quota: Mapped[bool] = mapped_column(Boolean, default=False)
+    ssc_total_marks: Mapped[float | None] = mapped_column(Float)
+    hsc_total_marks: Mapped[float | None] = mapped_column(Float)
+    cet_marks: Mapped[float | None] = mapped_column(Float)
+    jee_marks: Mapped[float | None] = mapped_column(Float)
     year_id: Mapped[int] = mapped_column(ForeignKey("admission_year.id"))
     category_id: Mapped[int | None] = mapped_column(ForeignKey("category.id"))  # chosen by student (Sprint 2)
     flags: Mapped[list | None] = mapped_column(JSONType)  # add-on flag codes
@@ -326,9 +335,17 @@ class Upload(Base):
     __tablename__ = "upload"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
     student_id: Mapped[str] = mapped_column(ForeignKey("student.id"), index=True)
-    document_type_id: Mapped[int] = mapped_column(ForeignKey("document_type.id"))
+    document_type_id: Mapped[int | None] = mapped_column(ForeignKey("document_type.id"))
     variant_id: Mapped[int | None] = mapped_column(ForeignKey("document_variant.id"))
-    file_key: Mapped[str] = mapped_column(String(255))
+    file_key: Mapped[str] = mapped_column(String(255))  # path under upload_dir
+    # Direct-upload portal: one current upload per checklist slot (ssc, hsc, lc, cet_jee, caste, ...).
+    doc_key: Mapped[str | None] = mapped_column(String(24), index=True)
+    filename: Mapped[str | None] = mapped_column(String(255))
+    content_type: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="uploaded")  # uploaded | extracted | verified | mismatch | failed
+    remarks: Mapped[str | None] = mapped_column(Text)
+    extracted_json: Mapped[dict | None] = mapped_column(JSONType)  # Gemini output
+    verify_json: Mapped[dict | None] = mapped_column(JSONType)  # {"rows": [...], "flags": [...]}
     pages: Mapped[int] = mapped_column(Integer, default=1)
     quality_score: Mapped[float | None] = mapped_column(Float)
     uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"))  # set when counsellor uploads on behalf

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,13 +33,24 @@ class Settings(BaseSettings):
 
     # Email
     email_backend: Literal["console", "smtp"] = "console"
-    smtp_host: str = "smtp.gmail.com"
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
+    # Plain SMTP_* names (as in the deployment notes) work as well as the AV_ ones.
+    smtp_host: str = Field("smtp.gmail.com", validation_alias=AliasChoices("SMTP_HOST", "AV_SMTP_HOST"))
+    smtp_port: int = Field(587, validation_alias=AliasChoices("SMTP_PORT", "AV_SMTP_PORT"))
+    smtp_username: str = Field("", validation_alias=AliasChoices("SMTP_USER", "AV_SMTP_USERNAME"))
+    smtp_password: str = Field("", validation_alias=AliasChoices("SMTP_PASSWORD", "AV_SMTP_PASSWORD"))
     smtp_use_tls: bool = True
     email_from: str = "AdmitVerify <no-reply@example.org>"
     org_name: str = "AdmitVerify"
+
+    # Student portal: the emailed /portal/<token> link opens without the 6-digit code (demo default).
+    # False: the student must also hold the session cookie from the /s/<token> code sign-in.
+    direct_portal_access: bool = Field(True, validation_alias=AliasChoices("DIRECT_PORTAL_ACCESS", "AV_DIRECT_PORTAL_ACCESS"))
+
+    # Documents and Gemini extraction
+    upload_dir: str = "uploads"
+    max_upload_mb: int = 10
+    gemini_api_key: str = Field("", validation_alias=AliasChoices("GEMINI_API_KEY", "AV_GEMINI_API_KEY"))
+    gemini_model: str = Field("gemini-2.5-flash", validation_alias=AliasChoices("GEMINI_MODEL", "AV_GEMINI_MODEL"))
 
     # Bootstrap super admin (used by `python -m app.seed`)
     superadmin_email: str = "admin@example.org"

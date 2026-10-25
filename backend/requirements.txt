@@ -10,3 +10,7 @@ pyotp>=2.9
 pyjwt>=2.8
 python-multipart>=0.0.9
 psycopg[binary]>=3.2
+pymupdf>=1.24
+opencv-python-headless>=4.9
+google-genai>=1.0
+rapidfuzz>=3.9

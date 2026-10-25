@@ -3,26 +3,81 @@
 import { useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
 import { Button, Field, Input, Notice, Select } from "./ui";
-import { ApiError, type Year } from "@/lib/api";
+import { ApiError, BOARDS, CATEGORIES, type Student, type Year } from "@/lib/api";
 
 export interface StudentFormValues {
-  name: string;
+  student_name_ssc: string;
+  father_name: string;
+  dob: string;
+  board: string;
+  category: string;
+  defence_quota: boolean;
+  pwd_quota: boolean;
   email: string;
   mobile: string;
-  dob: string;
+  ssc_total_marks: string;
+  hsc_total_marks: string;
+  cet_marks: string;
+  jee_marks: string;
   year_id: string;
   counsellor_id: string;
 }
 
-export const emptyStudent: StudentFormValues = { name: "", email: "", mobile: "", dob: "", year_id: "", counsellor_id: "" };
+export const emptyStudent: StudentFormValues = {
+  student_name_ssc: "",
+  father_name: "",
+  dob: "",
+  board: "",
+  category: "",
+  defence_quota: false,
+  pwd_quota: false,
+  email: "",
+  mobile: "",
+  ssc_total_marks: "",
+  hsc_total_marks: "",
+  cet_marks: "",
+  jee_marks: "",
+  year_id: "",
+  counsellor_id: "",
+};
+
+export function valuesFromStudent(s: Student): StudentFormValues {
+  const n = (x: number | null) => (x === null ? "" : String(x));
+  return {
+    student_name_ssc: s.name,
+    father_name: s.father_name ?? "",
+    dob: s.dob,
+    board: s.board ?? "",
+    category: s.category ?? "",
+    defence_quota: s.defence_quota,
+    pwd_quota: s.pwd_quota,
+    email: s.email,
+    mobile: s.mobile ?? "",
+    ssc_total_marks: n(s.ssc_total_marks),
+    hsc_total_marks: n(s.hsc_total_marks),
+    cet_marks: n(s.cet_marks),
+    jee_marks: n(s.jee_marks),
+    year_id: "",
+    counsellor_id: s.counsellor.id,
+  };
+}
+
+const isNumber = (v: string) => v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0;
 
 function clientCheck(v: StudentFormValues): Record<string, string> {
   const e: Record<string, string> = {};
-  if (v.name.trim().length < 2) e.name = "Enter the full name as printed on the 12th marksheet.";
-  if (!/^\S+@\S+\.\S+$/.test(v.email.trim())) e.email = "Enter a valid email address.";
-  const digits = v.mobile.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
-  if (!/^[6-9]\d{9}$/.test(digits)) e.mobile = "Enter a 10-digit mobile number starting with 6, 7, 8 or 9.";
+  if (v.student_name_ssc.trim().length < 2) e.student_name_ssc = "Enter the name exactly as on the SSC marksheet.";
+  if (v.father_name.trim().length < 2) e.father_name = "Enter the father’s name.";
   if (!v.dob) e.dob = "Enter the date of birth.";
+  if (!v.board) e.board = "Pick the board.";
+  if (!v.category) e.category = "Pick the category.";
+  if (!/^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(v.email.trim())) e.email = "Enter a valid @gmail.com address.";
+  const digits = v.mobile.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
+  if (v.mobile.trim() && !/^[6-9]\d{9}$/.test(digits)) e.mobile = "Enter a 10-digit mobile number starting with 6, 7, 8 or 9.";
+  if (!isNumber(v.ssc_total_marks)) e.ssc_total_marks = "Enter the SSC marks or percentage.";
+  if (!isNumber(v.hsc_total_marks)) e.hsc_total_marks = "Enter the HSC marks or percentage.";
+  if (v.cet_marks.trim() && !isNumber(v.cet_marks)) e.cet_marks = "Enter a number.";
+  if (v.jee_marks.trim() && !isNumber(v.jee_marks)) e.jee_marks = "Enter a number.";
   return e;
 }
 
@@ -56,10 +111,12 @@ export function StudentForm({
     });
   }, [call, user.id]);
 
+  const clear = (k: string) => errors[k] && setErrors(({ [k]: _, ...rest }) => rest);
   const set = (k: keyof StudentFormValues) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setV((cur) => ({ ...cur, [k]: e.target.value }));
-    if (errors[k]) setErrors(({ [k]: _, ...rest }) => rest);
+    clear(k);
   };
+  const toggle = (k: "defence_quota" | "pwd_quota") => (e: React.ChangeEvent<HTMLInputElement>) => setV((cur) => ({ ...cur, [k]: e.target.checked }));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -87,25 +144,70 @@ export function StudentForm({
   }
 
   const maxDob = new Date(new Date().getFullYear() - 13, 11, 31).toISOString().slice(0, 10);
+  const text = (id: keyof StudentFormValues, label: string, extra: { hint?: string; type?: string; placeholder?: string; inputMode?: "decimal" | "tel" } = {}) => (
+    <Field label={label} htmlFor={id} error={errors[id]} hint={extra.hint}>
+      <Input
+        id={id}
+        type={extra.type ?? "text"}
+        inputMode={extra.inputMode}
+        placeholder={extra.placeholder}
+        autoComplete="off"
+        value={v[id] as string}
+        onChange={set(id)}
+        invalid={!!errors[id]}
+      />
+    </Field>
+  );
 
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       {formError && <Notice>{formError}</Notice>}
-      <Field label="Full name" htmlFor="name" error={errors.name} hint="Exactly as printed on the 12th marksheet. Other documents are matched against it.">
-        <Input id="name" autoComplete="off" value={v.name} onChange={set("name")} invalid={!!errors.name} />
-      </Field>
+      {text("student_name_ssc", "Student Name (As on SSC Marksheet)", { hint: "Other documents are matched against this spelling." })}
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Email" htmlFor="email" error={errors.email} hint="The upload link and sign-in codes go here.">
-          <Input id="email" type="email" autoComplete="off" value={v.email} onChange={set("email")} invalid={!!errors.email} />
-        </Field>
-        <Field label="Mobile" htmlFor="mobile" error={errors.mobile}>
-          <Input id="mobile" type="tel" inputMode="tel" autoComplete="off" placeholder="98765 43210" value={v.mobile} onChange={set("mobile")} invalid={!!errors.mobile} />
+        {text("father_name", "Father's Name")}
+        <Field label="Date of Birth" htmlFor="dob" error={errors.dob}>
+          <Input id="dob" type="date" max={maxDob} value={v.dob} onChange={set("dob")} invalid={!!errors.dob} />
         </Field>
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Date of birth" htmlFor="dob" error={errors.dob}>
-          <Input id="dob" type="date" max={maxDob} value={v.dob} onChange={set("dob")} invalid={!!errors.dob} />
+        <Field label="Board" htmlFor="board" error={errors.board}>
+          <Select id="board" value={v.board} onChange={set("board")} invalid={!!errors.board}>
+            <option value="">Select board</option>
+            {BOARDS.map((b) => (
+              <option key={b}>{b}</option>
+            ))}
+          </Select>
         </Field>
+        <Field label="Category" htmlFor="category" error={errors.category} hint="Caste certificates are requested for every category except General.">
+          <Select id="category" value={v.category} onChange={set("category")} invalid={!!errors.category}>
+            <option value="">Select category</option>
+            {CATEGORIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-x-8 gap-y-2">
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" className="h-4 w-4 accent-[#213a6b]" checked={v.defence_quota} onChange={toggle("defence_quota")} id="defence_quota" />
+          Defence Quota
+        </label>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" className="h-4 w-4 accent-[#213a6b]" checked={v.pwd_quota} onChange={toggle("pwd_quota")} id="pwd_quota" />
+          PWD Quota
+        </label>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        {text("email", "Email (Gmail)", { type: "email", placeholder: "name@gmail.com", hint: "The upload link is emailed here." })}
+        {text("mobile", "Mobile (optional)", { type: "tel", inputMode: "tel", placeholder: "98765 43210" })}
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        {text("ssc_total_marks", "SSC total marks / percentage", { inputMode: "decimal" })}
+        {text("hsc_total_marks", "HSC total marks / percentage", { inputMode: "decimal" })}
+        {text("cet_marks", "CET marks (optional)", { inputMode: "decimal" })}
+        {text("jee_marks", "JEE marks (optional)", { inputMode: "decimal" })}
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
         {showYear && (
           <Field label="Admission year" htmlFor="year_id" error={errors.year_id}>
             <Select id="year_id" value={v.year_id} onChange={set("year_id")} invalid={!!errors.year_id}>
@@ -118,21 +220,21 @@ export function StudentForm({
             </Select>
           </Field>
         )}
+        <Field
+          label="Assigned counsellor"
+          htmlFor="counsellor_id"
+          error={errors.counsellor_id}
+          hint={user.role === "super_admin" ? "They will see this student on their dashboard." : "Students you register are assigned to you."}
+        >
+          <Select id="counsellor_id" value={v.counsellor_id} onChange={set("counsellor_id")} disabled={user.role !== "super_admin"} invalid={!!errors.counsellor_id}>
+            {counsellors.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
-      <Field
-        label="Assigned counsellor"
-        htmlFor="counsellor_id"
-        error={errors.counsellor_id}
-        hint={user.role === "super_admin" ? "They will see this student on their dashboard." : "Students you register are assigned to you."}
-      >
-        <Select id="counsellor_id" value={v.counsellor_id} onChange={set("counsellor_id")} disabled={user.role !== "super_admin"} invalid={!!errors.counsellor_id}>
-          {counsellors.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
       <div className="pt-2">
         <Button type="submit" busy={busy}>
           {submitLabel}
@@ -143,11 +245,21 @@ export function StudentForm({
 }
 
 export function toPayload(v: StudentFormValues) {
+  const num = (x: string) => (x.trim() === "" ? null : Number(x));
   return {
-    name: v.name,
-    email: v.email.trim(),
-    mobile: v.mobile,
+    student_name_ssc: v.student_name_ssc,
+    father_name: v.father_name,
     dob: v.dob,
+    board: v.board,
+    category: v.category,
+    defence_quota: v.defence_quota,
+    pwd_quota: v.pwd_quota,
+    email: v.email.trim(),
+    mobile: v.mobile.trim() || null,
+    ssc_total_marks: num(v.ssc_total_marks),
+    hsc_total_marks: num(v.hsc_total_marks),
+    cet_marks: num(v.cet_marks),
+    jee_marks: num(v.jee_marks),
     year_id: v.year_id ? Number(v.year_id) : null,
     counsellor_id: v.counsellor_id || null,
   };

@@ -168,7 +168,7 @@ def _me(student: Student) -> MeOut:
         registration_id=student.registration_id,
         name=student.name,
         email=student.email,
-        mobile_hint=f"••••••{student.mobile[-4:]}",
+        mobile_hint=f"••••••{student.mobile[-4:]}" if student.mobile else "",
         dob=student.dob,
         year_label=student.year.label,
         status=student.status,

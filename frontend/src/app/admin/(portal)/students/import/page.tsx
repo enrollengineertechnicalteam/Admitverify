@@ -7,10 +7,17 @@ import { Button, ButtonLink, cx, Notice, PageHeader } from "@/components/ui";
 import { api, ApiError, type BulkResult } from "@/lib/api";
 
 const FIELD_LABEL: Record<string, string> = {
-  name: "Name",
+  student_name_ssc: "Student name",
+  father_name: "Father's name",
+  dob: "Date of birth",
+  board: "Board",
+  category: "Category",
   email: "Email",
   mobile: "Mobile",
-  dob: "Date of birth",
+  ssc_total_marks: "SSC marks",
+  hsc_total_marks: "HSC marks",
+  cet_marks: "CET marks",
+  jee_marks: "JEE marks",
   counsellor_email: "Counsellor",
   admission_year: "Admission year",
 };
@@ -76,7 +83,7 @@ export default function ImportPage() {
   }
 
   async function downloadTemplate() {
-    const text = await api<string>("/students/bulk/template").catch(() => "name,email,mobile,dob,counsellor_email,admission_year\n");
+    const text = await api<string>("/students/bulk/template").catch(() => "");
     download("students-template.csv", typeof text === "string" ? text : "");
   }
 
@@ -124,7 +131,7 @@ export default function ImportPage() {
         >
           <p className="font-semibold">{file ? file.name : "Drop a CSV file here"}</p>
           <p className="mt-1 text-sm text-muted">
-            Columns: name, email, mobile, dob — plus optional counsellor_email and admission_year. Up to 1,000 rows.
+            Download the template for the columns. Student name, father’s name, date of birth, board, category, Gmail address and SSC/HSC marks are required. Up to 1,000 rows.
           </p>
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="sr-only" id="csv" onChange={(e) => choose(e.target.files?.[0])} />
           <Button variant="secondary" className="mt-4" busy={busy && !preview} onClick={() => inputRef.current?.click()}>

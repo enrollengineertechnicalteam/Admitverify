@@ -22,7 +22,8 @@ from .models import (
     StudentStatus,
 )
 from .schemas import CounsellorRef, InviteOut, StudentOut
-from .security import new_invite_token
+from .models import uuid_str
+from .security import invite_token_for
 
 
 def now() -> datetime:
@@ -71,6 +72,10 @@ def invite_out(inv: InviteToken) -> InviteOut:
     return InviteOut.model_validate({**{c: getattr(inv, c) for c in InviteOut.model_fields if c != "state"}, "state": invite_state(inv)})
 
 
+def portal_link(raw_token: str) -> str:
+    return f"{get_settings().public_app_url.rstrip('/')}/portal/{raw_token}"
+
+
 def student_out(s: Student, inv: InviteToken | None = None, *, with_invite: bool = True) -> StudentOut:
     return StudentOut(
         id=s.id,
@@ -80,7 +85,15 @@ def student_out(s: Student, inv: InviteToken | None = None, *, with_invite: bool
         mobile=s.mobile,
         dob=s.dob,
         year_label=s.year.label,
-        category=s.category.code if s.category else None,
+        category=s.caste_category,
+        father_name=s.father_name,
+        board=s.board,
+        defence_quota=s.defence_quota,
+        pwd_quota=s.pwd_quota,
+        ssc_total_marks=s.ssc_total_marks,
+        hsc_total_marks=s.hsc_total_marks,
+        cet_marks=s.cet_marks,
+        jee_marks=s.jee_marks,
         counsellor=CounsellorRef.model_validate(s.counsellor),
         status=s.status,
         status_changed_at=s.status_changed_at,
@@ -118,8 +131,10 @@ def issue_invite(
     ).scalars():
         old.revoked_at = t  # any earlier link, used or not, stops working (and ends its session)
 
-    raw, token_hash = new_invite_token()
+    inv_id = uuid_str()
+    raw, token_hash = invite_token_for(inv_id)
     inv = InviteToken(
+        id=inv_id,
         student_id=student.id,
         token_hash=token_hash,
         created_by_id=actor.id,
@@ -128,7 +143,7 @@ def issue_invite(
     db.add(inv)
     db.flush()
 
-    link = f"{s.public_app_url.rstrip('/')}/s/{raw}"
+    link = portal_link(raw)
     subject, text, html = invite_email(student.name, student.registration_id, link, inv.expires_at)
     msg = EmailMessage(
         student_id=student.id, invite_id=inv.id, kind=EmailKind.invite, to_address=student.email, subject=subject

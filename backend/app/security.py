@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -68,9 +69,12 @@ def unsign(token: str, typ: str) -> dict | None:
 
 
 # ── random tokens stored as hashes ──
-def new_invite_token() -> tuple[str, str]:
-    """Returns (raw token for the link, sha256 hex to store). 256 bits of randomness."""
-    raw = secrets.token_urlsafe(32)
+def invite_token_for(invite_id: str) -> tuple[str, str]:
+    """Returns (raw link token, sha256 hex to store). The token is an HMAC of the invite id under the
+    server secret: 256 bits, unguessable without the key, and re-derivable so an admin can copy the
+    link again later without the raw token ever being stored."""
+    mac = hmac.new(get_settings().secret_key.encode(), f"invite:{invite_id}".encode(), hashlib.sha256).digest()
+    raw = base64.urlsafe_b64encode(mac).decode().rstrip("=")
     return raw, sha256(raw)
 
 

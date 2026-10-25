@@ -28,6 +28,7 @@ export function relative(iso: string | null | undefined, now: Date = new Date())
   return future ? `in ${unit}` : `${unit} ago`;
 }
 
-export function fmtMobile(m: string): string {
+export function fmtMobile(m: string | null): string {
+  if (!m) return "—";
   return m.length === 10 ? `${m.slice(0, 5)} ${m.slice(5)}` : m;
 }

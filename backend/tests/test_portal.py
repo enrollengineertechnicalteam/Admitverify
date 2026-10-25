@@ -22,7 +22,7 @@ def open_link(token: str):
 
 def test_full_link_and_otp_flow_sets_link_opened(admin):
     s = register(admin)
-    token = link_token(last_email("rahul@example.com"))
+    token = link_token(last_email("rahul@gmail.com"))
 
     # Checking the link has no side effects (mail scanners prefetch links).
     make_client().get(f"/api/v1/auth/invite/{token}")
@@ -33,7 +33,7 @@ def test_full_link_and_otp_flow_sets_link_opened(admin):
     assert detail["invites"][0]["state"] == "opened"
     assert detail["student"]["status"] == "invited"  # becomes Link opened only after OTP
 
-    code = otp_code(last_email("rahul@example.com"))
+    code = otp_code(last_email("rahul@gmail.com"))
     r = c.post("/api/v1/auth/otp/verify", json={"challenge": challenge, "code": code})
     assert r.status_code == 200, r.text
     assert r.json()["registration_id"] == s["registration_id"]

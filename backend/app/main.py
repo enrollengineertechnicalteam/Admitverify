@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import get_settings
 from .deps import csrf_guard
 from .emailer import DEV_OUTBOX
-from .routers import auth_admin, portal, reference, students, users
+from .routers import admin_verify, auth_admin, portal, portal_docs, reference, students, users
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -21,7 +21,7 @@ if not settings.is_dev and not settings.cookie_secure:
 app = FastAPI(
     title="AdmitVerify API",
     version="0.1.0",
-    description="Sprint 0 + 1: admin sign-in with 2FA, student registration and invites, student link + OTP.",
+    description="Admin sign-in with 2FA, student registration and invites, direct-upload portal, Gemini extraction and rule verification.",
     docs_url=f"{API}/docs",
     openapi_url=f"{API}/openapi.json",
     redoc_url=None,
@@ -37,7 +37,7 @@ if settings.cors_origins:
     )
 
 guard = [Depends(csrf_guard)]
-for r in (auth_admin.router, users.router, students.router, portal.router, reference.router):
+for r in (auth_admin.router, users.router, students.router, admin_verify.router, portal.router, portal_docs.router, reference.router):
     app.include_router(r, prefix=API, dependencies=guard)
 
 

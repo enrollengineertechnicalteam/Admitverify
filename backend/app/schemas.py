@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -91,23 +92,34 @@ class CounsellorRef(ORM):
 
 
 # ── students ──
+GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@gmail\.com$")
+
 class StudentIn(BaseModel):
-    name: str
-    email: EmailStr
-    mobile: str
+    student_name_ssc: str
+    father_name: str
     dob: date
+    board: Literal["Maharashtra State Board", "CBSE", "ICSE", "Other"]
+    category: Literal["General", "SEBC", "SBC", "VJNT", "OBC", "SC", "ST", "EWS"]
+    defence_quota: bool = False
+    pwd_quota: bool = False
+    email: str
+    mobile: str | None = None
+    ssc_total_marks: float = Field(ge=0)
+    hsc_total_marks: float = Field(ge=0)
+    cet_marks: float | None = Field(default=None, ge=0)
+    jee_marks: float | None = Field(default=None, ge=0)
     year_id: int | None = None
     counsellor_id: str | None = None
 
-    @field_validator("name")
+    @field_validator("student_name_ssc", "father_name")
     @classmethod
     def _name(cls, v: str) -> str:
         return normalise_name(v)
 
     @field_validator("mobile")
     @classmethod
-    def _mobile(cls, v: str) -> str:
-        return normalise_mobile(v)
+    def _mobile(cls, v: str | None) -> str | None:
+        return normalise_mobile(v) if v and v.strip() else None
 
     @field_validator("dob")
     @classmethod
@@ -116,7 +128,10 @@ class StudentIn(BaseModel):
 
     @field_validator("email")
     @classmethod
-    def _lower(cls, v: str) -> str:
+    def _gmail(cls, v: str) -> str:
+        v = v.strip()
+        if not GMAIL_RE.match(v):
+            raise ValueError("Enter a valid @gmail.com address.")
         return v.lower()
 
 
@@ -125,10 +140,18 @@ class StudentOut(BaseModel):
     registration_id: str
     name: str
     email: str
-    mobile: str
+    mobile: str | None
     dob: date
     year_label: str
     category: str | None
+    father_name: str | None = None
+    board: str | None = None
+    defence_quota: bool = False
+    pwd_quota: bool = False
+    ssc_total_marks: float | None = None
+    hsc_total_marks: float | None = None
+    cet_marks: float | None = None
+    jee_marks: float | None = None
     counsellor: CounsellorRef
     status: StudentStatus
     status_changed_at: datetime
@@ -245,3 +268,37 @@ class CategoryOut(ORM):
     code: str
     name: str
     is_reserved: bool
+
+
+# ── documents (student portal + admin verification) ──
+class DocOut(BaseModel):
+    id: str
+    doc_key: str
+    label: str
+    filename: str | None
+    status: str  # uploaded | extracted | verified | mismatch | failed
+    remarks: str | None
+    quality_score: float | None
+    uploaded_at: datetime
+    extracted: dict | None = None
+    matrix: list[dict] = []
+    flags: list[str] = []
+
+
+class SlotOut(BaseModel):
+    key: str
+    label: str
+    upload: DocOut | None
+
+
+class PortalOut(BaseModel):
+    name: str
+    registration_id: str
+    category: str | None
+    board: str | None
+    overall_status: str
+    slots: list[SlotOut]
+
+
+class UploadOut(DocOut):
+    warning: str | None = None

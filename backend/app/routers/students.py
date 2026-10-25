@@ -30,7 +30,6 @@ from ..models import (
     AdmissionYear,
     AppUser,
     AuditLog,
-    Category,
     EmailMessage,
     InviteToken,
     Role,
@@ -86,18 +85,18 @@ def _resolve_counsellor(db: Session, actor: AppUser, counsellor_id: str | None) 
     return c
 
 
-def _duplicates(db: Session, email: str, mobile: str, exclude_id: str | None = None) -> dict[str, str]:
-    """FR-1.5 — email and mobile must each be unique across all students."""
+def _duplicates(db: Session, email: str, mobile: str | None, exclude_id: str | None = None) -> dict[str, str]:
+    """FR-1.5 — email and mobile (when given) must each be unique across all students."""
     errors: dict[str, str] = {}
     q = select(Student.email, Student.mobile, Student.registration_id).where(
-        or_(Student.email == email, Student.mobile == mobile)
+        or_(Student.email == email, Student.mobile == mobile) if mobile else Student.email == email
     )
     if exclude_id:
         q = q.where(Student.id != exclude_id)
     for e, m, reg in db.execute(q):
         if e == email:
             errors["email"] = f"This email is already registered ({reg})."
-        if m == mobile:
+        if mobile and m == mobile:
             errors["mobile"] = f"This mobile number is already registered ({reg})."
     return errors
 
@@ -105,7 +104,7 @@ def _duplicates(db: Session, email: str, mobile: str, exclude_id: str | None = N
 def _load(db: Session, student_id: str, actor: AppUser) -> Student:
     s = db.execute(
         select(Student)
-        .options(joinedload(Student.year), joinedload(Student.counsellor), joinedload(Student.category))
+        .options(joinedload(Student.year), joinedload(Student.counsellor))
         .where(Student.id == student_id)
     ).scalar_one_or_none()
     if not s or not can_see_student(actor, s):
@@ -113,13 +112,19 @@ def _load(db: Session, student_id: str, actor: AppUser) -> Student:
     return s
 
 
+def _fields(d: StudentIn) -> dict:
+    """Registration form -> Student columns (the SSC-marksheet name is stored as `name`)."""
+    return dict(
+        name=d.student_name_ssc, father_name=d.father_name, dob=d.dob, board=d.board, caste_category=d.category,
+        defence_quota=d.defence_quota, pwd_quota=d.pwd_quota, email=d.email, mobile=d.mobile,
+        ssc_total_marks=d.ssc_total_marks, hsc_total_marks=d.hsc_total_marks, cet_marks=d.cet_marks, jee_marks=d.jee_marks,
+    )
+
+
 def _create(db: Session, data: StudentIn, year: AdmissionYear, counsellor: AppUser, actor: AppUser) -> Student:
     s = Student(
         registration_id=next_registration_id(db, year.start_year),
-        name=data.name,
-        email=data.email,
-        mobile=data.mobile,
-        dob=data.dob,
+        **_fields(data),
         year_id=year.id,
         counsellor_id=counsellor.id,
         created_by_id=actor.id,
@@ -152,7 +157,7 @@ def list_students(
     elif counsellor_id:
         scope.append(Student.counsellor_id == counsellor_id)
     if category:
-        scope.append(Student.category.has(Category.code == category.upper()))
+        scope.append(Student.caste_category == category)
     if q:
         term = q.strip()
         digits = re.sub(r"\D", "", term)
@@ -172,7 +177,7 @@ def list_students(
     total = db.execute(select(func.count()).select_from(Student).where(*filters)).scalar_one()
     rows = db.execute(
         select(Student)
-        .options(joinedload(Student.year), joinedload(Student.counsellor), joinedload(Student.category))
+        .options(joinedload(Student.year), joinedload(Student.counsellor))
         .where(*filters)
         .order_by(Student.status_changed_at.desc(), Student.created_at.desc())
         .offset((page - 1) * page_size)
@@ -221,16 +226,19 @@ def register_student(
 
 # ───────────────────────── bulk CSV (FR-1.2) ─────────────────────────
 
-CSV_COLUMNS = ["name", "email", "mobile", "dob", "counsellor_email", "admission_year"]
+CSV_COLUMNS = [
+    "student_name_ssc", "father_name", "dob", "board", "category", "defence_quota", "pwd_quota", "email", "mobile",
+    "ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks", "counsellor_email", "admission_year",
+]
+REQUIRED_COLUMNS = {"student_name_ssc", "father_name", "dob", "board", "category", "email", "ssc_total_marks", "hsc_total_marks"}
 HEADER_ALIASES = {
-    "full_name": "name", "full name": "name", "student name": "name", "name": "name",
-    "email": "email", "email id": "email", "e-mail": "email",
-    "mobile": "mobile", "mobile number": "mobile", "phone": "mobile",
-    "dob": "dob", "date of birth": "dob", "date_of_birth": "dob",
-    "counsellor_email": "counsellor_email", "counsellor email": "counsellor_email", "counsellor": "counsellor_email",
-    "admission_year": "admission_year", "admission year": "admission_year", "year": "admission_year",
+    "name": "student_name_ssc", "full_name": "student_name_ssc", "student_name": "student_name_ssc",
+    "date_of_birth": "dob", "email_id": "email", "e-mail": "email", "mobile_number": "mobile", "phone": "mobile",
+    "counsellor": "counsellor_email", "year": "admission_year",
+    **{c: c for c in CSV_COLUMNS},
 }
 DATE_FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y")
+YES = {"yes", "y", "true", "1"}
 
 
 def _parse_date(value: str) -> date:
@@ -245,7 +253,8 @@ def _parse_date(value: str) -> date:
 
 @router.get("/bulk/template", response_class=PlainTextResponse)
 def bulk_template(_: AppUser = Depends(current_user)):
-    sample = "name,email,mobile,dob,counsellor_email,admission_year\nRahul Suresh Patil,rahul.patil@example.com,9876543210,14-03-2008,,2026-27\n"
+    sample = (",".join(CSV_COLUMNS) + "\n"
+              "Rahul Suresh Patil,Suresh Patil,14-03-2008,Maharashtra State Board,General,no,no,rahul.patil@gmail.com,9876543210,88.4,82.5,,,,2026-27\n")
     return PlainTextResponse(sample, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="students-template.csv"'})
 
 
@@ -269,8 +278,8 @@ async def bulk_register(
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise HTTPException(422, "The file is empty.")
-    mapping = {h: HEADER_ALIASES.get((h or "").strip().lower()) for h in reader.fieldnames}
-    missing = {"name", "email", "mobile", "dob"} - set(mapping.values())
+    mapping = {h: HEADER_ALIASES.get(re.sub(r"[\s-]+", "_", (h or "").strip().lower())) for h in reader.fieldnames}
+    missing = REQUIRED_COLUMNS - set(mapping.values())
     if missing:
         raise HTTPException(
             422,
@@ -292,30 +301,25 @@ async def bulk_register(
         rec = {mapping[k]: (v or "").strip() for k, v in row.items() if k in mapping and mapping[k]}
         if not any(rec.values()):
             continue  # blank line
-        res = BulkRowResult(row=idx, ok=False, name=rec.get("name") or None, email=(rec.get("email") or "").lower() or None)
+        res = BulkRowResult(row=idx, ok=False, name=rec.get("student_name_ssc") or None, email=(rec.get("email") or "").lower() or None)
         errors: dict[str, str] = {}
 
         try:
             dob = _parse_date(rec.get("dob", ""))
         except ValueError as e:
             errors["dob"] = str(e)
-            dob = None
+            dob = date(2008, 1, 1)  # placeholder so the other fields are still checked
 
+        kw = {k: rec.get(k) or None for k in CSV_COLUMNS if k not in ("counsellor_email", "admission_year")}
+        kw.update(dob=dob, defence_quota=(rec.get("defence_quota") or "").lower() in YES, pwd_quota=(rec.get("pwd_quota") or "").lower() in YES)
         data = None
-        if dob:
-            try:
-                data = StudentIn(name=rec.get("name", ""), email=rec.get("email", ""), mobile=rec.get("mobile", ""), dob=dob)
-            except ValidationError as e:
-                for err in e.errors():
-                    field = str(err["loc"][0])
-                    errors[field] = err["msg"].removeprefix("Value error, ")
-        else:
-            # Still validate the other fields so the admin sees every problem at once.
-            try:
-                StudentIn(name=rec.get("name", ""), email=rec.get("email", ""), mobile=rec.get("mobile", ""), dob=date(2008, 1, 1))
-            except ValidationError as e:
-                for err in e.errors():
-                    errors.setdefault(str(err["loc"][0]), err["msg"].removeprefix("Value error, "))
+        try:
+            data = StudentIn(**kw)
+        except ValidationError as e:
+            for err in e.errors():
+                errors.setdefault(str(err["loc"][0]), err["msg"].removeprefix("Value error, "))
+        if errors:
+            data = None
 
         year = default_year
         if rec.get("admission_year"):
@@ -338,10 +342,11 @@ async def bulk_register(
         if data:
             if data.email in seen_email:
                 errors["email"] = f"Same email as row {seen_email[data.email]}."
-            if data.mobile in seen_mobile:
+            if data.mobile and data.mobile in seen_mobile:
                 errors["mobile"] = f"Same mobile as row {seen_mobile[data.mobile]}."
             seen_email.setdefault(data.email, idx)
-            seen_mobile.setdefault(data.mobile, idx)
+            if data.mobile:
+                seen_mobile.setdefault(data.mobile, idx)
             for k, v in _duplicates(db, data.email, data.mobile).items():
                 errors.setdefault(k, v)
 
@@ -410,10 +415,9 @@ def update_student(student_id: str, body: StudentIn, request: Request, actor: Ap
         raise HTTPException(status.HTTP_409_CONFLICT, dup)
     counsellor = _resolve_counsellor(db, actor, body.counsellor_id or s.counsellor_id)
     changed = {}
-    for field in ("name", "email", "mobile", "dob"):
-        new = getattr(body, field)
+    for field, new in _fields(body).items():
         if getattr(s, field) != new:
-            changed[field] = str(new) if field != "mobile" else f"…{new[-4:]}"
+            changed[field] = f"…{new[-4:]}" if field == "mobile" and new else str(new)
             setattr(s, field, new)
     if counsellor.id != s.counsellor_id:
         s.counsellor_id, s.counsellor = counsellor.id, counsellor
