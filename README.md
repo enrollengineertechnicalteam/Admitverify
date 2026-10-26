@@ -169,7 +169,9 @@ Settings (environment variables or a `.env` next to `docker-compose.yml`):
 | `GROQ_API_KEY` | empty | Required for button 1 (returns 503 without it); create one at https://console.groq.com/keys |
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | Any Groq vision model that supports JSON mode |
 | `DIRECT_PORTAL_ACCESS` | `true` | `false` makes the student confirm the emailed 6-digit code (`/s/<token>`) before `/portal` works |
-| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_USE_TLS` | Mailpit | Gmail: `smtp.gmail.com`, `587`, your address, an app password, `true` |
+| `SMTP_USER` + `SMTP_PASSWORD` | empty (Mailpit) | Your Gmail address and a 16-character Google App Password. Set both and mail goes through Gmail (`smtp.gmail.com`, STARTTLS on 587); leave `SMTP_USER` empty and it goes to Mailpit (`mailpit:1025`) |
+| `SMTP_PORT` `SMTP_HOST` `SMTP_USE_TLS` `SMTP_FROM_EMAIL` | `0`, empty, `true`, empty | Optional. Port `465` uses SSL; the From address defaults to `EnrollEngineer <SMTP_USER>` |
+| `PUBLIC_BASE_URL` | `http://localhost:3000` | The address in the emailed `/portal/<token>` link (`FRONTEND_URL` also works) |
 | `AV_UPLOAD_DIR` | `uploads` (`/app/uploads` in Docker, a named volume) | Where uploaded files are stored |
 
 Notes: the upload link is derived from the invite id and `AV_SECRET_KEY` so it can be copied again later (changing the key breaks old

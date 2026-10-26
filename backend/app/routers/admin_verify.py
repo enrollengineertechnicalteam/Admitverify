@@ -13,9 +13,9 @@ from ..db import get_db
 from ..deps import current_user
 from ..documents import current_uploads, docs_out, download_name, file_path, image_mime, image_path, merged_pdf, overall_status, safe_name, slots_out, sync_student_status
 from ..models import AppUser, Student, Upload
-from ..schemas import DocOut, ReviewIn, SlotOut
+from ..schemas import DocOut, InviteSendOut, ReviewIn, SlotOut
 from ..security import invite_token_for
-from ..services import invite_state, latest_invite, now, portal_link
+from ..services import invite_state, latest_invite, now, portal_link, send_invite_now
 from .students import _load
 
 router = APIRouter(prefix="/admin/students/{student_id}", tags=["verification"])
@@ -41,6 +41,14 @@ def checklist_status(student_id: str, actor: AppUser = Depends(current_user), db
     """What this student's category and quotas require, and which of it is uploaded yet."""
     s = _load(db, student_id, actor)
     return slots_out(s, current_uploads(db, s.id))
+
+
+@router.post("/send-invite", response_model=InviteSendOut)
+def send_invite(student_id: str, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    """Email the student their /portal upload link now, and report whether it went out."""
+    s = _load(db, student_id, actor)
+    url, msg = send_invite_now(db, request, s, actor)
+    return InviteSendOut(url=url, email=msg.to_address, status=msg.status.value, error=msg.error)
 
 
 @router.get("/upload-link")

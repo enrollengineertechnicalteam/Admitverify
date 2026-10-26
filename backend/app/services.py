@@ -111,6 +111,32 @@ def set_status(s: Student, status: StudentStatus) -> None:
 
 
 # ── invites (FR-1.3, FR-1.4) ──
+def _new_invite(db: Session, student: Student, actor: AppUser) -> InviteToken:
+    """Revoke any live link and create a new one (flushed, not committed)."""
+    t = now()
+    for old in db.execute(
+        select(InviteToken).where(InviteToken.student_id == student.id, InviteToken.revoked_at.is_(None))
+    ).scalars():
+        old.revoked_at = t  # any earlier link, used or not, stops working (and ends its session)
+    inv_id = uuid_str()
+    inv = InviteToken(
+        id=inv_id, student_id=student.id, token_hash=invite_token_for(inv_id)[1], created_by_id=actor.id,
+        expires_at=t + timedelta(days=get_settings().invite_valid_days),
+    )
+    db.add(inv)
+    db.flush()
+    return inv
+
+
+def _invite_mail(db: Session, student: Student, inv: InviteToken) -> tuple[EmailMessage, str, str]:
+    """The delivery-log row for emailing this invite's /portal link, plus the message bodies."""
+    subject, text, html = invite_email(portal_link(invite_token_for(inv.id)[0]))
+    msg = EmailMessage(student_id=student.id, invite_id=inv.id, kind=EmailKind.invite, to_address=student.email, subject=subject)
+    db.add(msg)
+    db.flush()
+    return msg, text, html
+
+
 def issue_invite(
     db: Session,
     request: Request | None,
@@ -122,41 +148,34 @@ def issue_invite(
 ) -> InviteToken:
     """Revoke any live link, create a new single-use link and queue the email.
 
-    Caller commits; the email goes out after the response via BackgroundTasks, so the
-    transaction is committed before the background task reads the email row.
+    Caller commits; the email goes out after the response via BackgroundTasks, so the transaction is
+    committed before the background task reads the email row. A failed send is recorded on that row
+    (and in the audit log) and never affects the registration.
     """
-    s = get_settings()
-    t = now()
-    for old in db.execute(
-        select(InviteToken).where(InviteToken.student_id == student.id, InviteToken.revoked_at.is_(None))
-    ).scalars():
-        old.revoked_at = t  # any earlier link, used or not, stops working (and ends its session)
-
-    inv_id = uuid_str()
-    raw, token_hash = invite_token_for(inv_id)
-    inv = InviteToken(
-        id=inv_id,
-        student_id=student.id,
-        token_hash=token_hash,
-        created_by_id=actor.id,
-        expires_at=t + timedelta(days=s.invite_valid_days),
-    )
-    db.add(inv)
-    db.flush()
-
-    link = portal_link(raw)
-    subject, text, html = invite_email(student.name, student.registration_id, link, inv.expires_at)
-    msg = EmailMessage(
-        student_id=student.id, invite_id=inv.id, kind=EmailKind.invite, to_address=student.email, subject=subject
-    )
-    db.add(msg)
-    db.flush()
+    inv = _new_invite(db, student, actor)
+    msg, text, html = _invite_mail(db, student, inv)
     audit(
         db, request, action=action, actor_type="user", actor_id=actor.id,
         entity="student", entity_id=student.id, detail={"invite_id": inv.id, "expires_at": inv.expires_at.isoformat()},
     )
     background.add_task(send_logged, msg.id, text, html)
     return inv
+
+
+def send_invite_now(db: Session, request: Request | None, student: Student, actor: AppUser) -> tuple[str, EmailMessage]:
+    """Email the student's upload link and wait for the outcome. The live link is re-sent as it is, so links
+    already copied or emailed keep working; a new link is made only when none is live."""
+    inv = latest_invite(db, student.id)
+    fresh = inv is None or invite_state(inv) in ("revoked", "expired")
+    if fresh:
+        inv = _new_invite(db, student, actor)
+    msg, text, html = _invite_mail(db, student, inv)
+    audit(db, request, action="invite.sent" if fresh else "invite.emailed", actor_type="user", actor_id=actor.id,
+          entity="student", entity_id=student.id, detail={"invite_id": inv.id})
+    db.commit()
+    send_logged(msg.id, text, html)  # records sent / failed on the row
+    db.refresh(msg)
+    return portal_link(invite_token_for(inv.id)[0]), msg
 
 
 def status_counts(db: Session, base_filter) -> dict[str, int]:

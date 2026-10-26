@@ -1,7 +1,8 @@
 """Outbound email: invite links and OTPs.
 
 Backends:
-  smtp     — the NGO's Gmail / Workspace account with an app password (prod), or Mailpit (docker dev)
+  smtp     — Gmail (SMTP_USER + a 16-character app password; STARTTLS on 587, SSL on 465) in production,
+             or the local Mailpit catcher when SMTP_USER is empty
   console  — prints to the log and keeps the last 50 messages in memory for the dev outbox
 
 Every message gets an `email_message` row (FR-1.4). The body is never stored because an OTP
@@ -19,6 +20,7 @@ from email.message import EmailMessage as MimeMessage
 from email.utils import make_msgid
 from html import escape
 
+from .audit import audit
 from .config import get_settings
 from .db import SessionLocal
 from .models import EmailMessage, EmailStatus
@@ -28,27 +30,41 @@ log = logging.getLogger("admitverify.email")
 DEV_OUTBOX: deque[dict] = deque(maxlen=50)
 
 
+def smtp_plan(s) -> dict:
+    """Where and how to send. No SMTP_USER: the local Mailpit catcher, plain and without login. With SMTP_USER:
+    Gmail unless a host is given, STARTTLS on 587 (SMTP_USE_TLS) or SSL on 465, logging in with the app password."""
+    if not s.smtp_username:
+        return {"host": s.smtp_host or "mailpit", "port": s.smtp_port or 1025, "ssl": False, "starttls": False, "login": None}
+    port = s.smtp_port or 587
+    return {
+        "host": s.smtp_host or "smtp.gmail.com", "port": port, "ssl": port == 465, "starttls": port != 465 and s.smtp_use_tls,
+        "login": (s.smtp_username, s.smtp_password.replace(" ", "")),  # Google shows app passwords in groups of four
+    }
+
+
 def _deliver(to: str, subject: str, text: str, html: str) -> None:
     s = get_settings()
     if s.email_backend == "console":
         DEV_OUTBOX.appendleft(
-            {"to": to, "subject": subject, "text": text, "at": datetime.now(timezone.utc).isoformat()}
+            {"to": to, "subject": subject, "text": text, "html": html, "at": datetime.now(timezone.utc).isoformat()}
         )
         log.info("EMAIL (console) to=%s subject=%s\n%s", to, subject, text)
         return
 
+    plan = smtp_plan(s)
     msg = MimeMessage()
-    msg["From"] = s.email_from
+    msg["From"] = s.email_from or (f"EnrollEngineer <{s.smtp_username}>" if s.smtp_username else "EnrollEngineer <no-reply@example.org>")
     msg["To"] = to
     msg["Subject"] = subject
     msg["Message-ID"] = make_msgid()
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
-    with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20) as smtp:
-        if s.smtp_use_tls:
-            smtp.starttls(context=ssl.create_default_context())
-        if s.smtp_username:
-            smtp.login(s.smtp_username, s.smtp_password)
+    context = ssl.create_default_context()
+    with (smtplib.SMTP_SSL(plan["host"], plan["port"], timeout=20, context=context) if plan["ssl"] else smtplib.SMTP(plan["host"], plan["port"], timeout=20)) as smtp:
+        if plan["starttls"]:
+            smtp.starttls(context=context)
+        if plan["login"]:
+            smtp.login(*plan["login"])
         smtp.send_message(msg)
 
 
@@ -67,6 +83,8 @@ def send_logged(message_id: str, text: str, html: str) -> None:
             log.exception("Email delivery failed for %s", row.to_address)
             row.status = EmailStatus.failed
             row.error = str(exc)[:500]
+            audit(db, None, action="email.failed", actor_type="system", entity="student", entity_id=row.student_id,
+                  detail={"kind": row.kind.value, "to": row.to_address, "error": row.error[:200]})
         db.commit()
     finally:
         db.close()
@@ -74,8 +92,8 @@ def send_logged(message_id: str, text: str, html: str) -> None:
 
 # ── templates ──
 
-def _wrap(title: str, body_html: str) -> str:
-    org = get_settings().org_name
+def _wrap(title: str, body_html: str, org: str | None = None) -> str:
+    org = org or get_settings().org_name
     return f"""<!doctype html><html><body style="margin:0;background:#f3f5f9;font-family:Arial,Helvetica,sans-serif;color:#1a2233">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" style="max-width:520px;background:#ffffff;border:1px solid #d9dee8;border-radius:8px">
@@ -84,26 +102,20 @@ def _wrap(title: str, body_html: str) -> str:
 </table></td></tr></table></body></html>"""
 
 
-def invite_email(name: str, registration_id: str, link: str, expires: datetime) -> tuple[str, str, str]:
-    org = get_settings().org_name
-    exp = expires.astimezone().strftime("%d %b %Y")
-    subject = f"Upload your admission documents — {registration_id}"
-    text = (
-        f"Hello {name},\n\n"
-        f"Your counsellor at {org} has registered you for document pre-verification.\n"
-        f"Registration ID: {registration_id}\n\n"
-        f"Open this link to upload your documents and see their verification status:\n{link}\n\n"
-        f"The link works until {exp}. Do not forward it.\n"
-    )
+INVITE_SUBJECT = "EnrollEngineer - Complete Your Registration & Document Upload"
+INVITE_SENTENCE = "Complete your registeration with EnrollEngineer . Upload your Document in the link shared here:"  # wording as specified
+
+
+def invite_email(link: str) -> tuple[str, str, str]:
+    url = escape(link)
+    text = f"{INVITE_SENTENCE} {link}\n"
     html = _wrap(
-        "Upload your admission documents",
-        f"""<p>Hello {escape(name)},</p>
-<p>Your counsellor has registered you for document pre-verification.</p>
-<p style="font-size:15px">Registration ID: <strong>{registration_id}</strong></p>
-<p style="margin:24px 0"><a href="{escape(link)}" style="background:#213a6b;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Open my upload page</a></p>
-<p style="color:#556074;font-size:13px">The same link shows your verification status. It works until {exp}. Do not forward it.</p>""",
+        "Complete your registration",
+        f"""<p>{INVITE_SENTENCE} <a href="{url}" style="color:#213a6b">{url}</a></p>
+<p style="margin:24px 0"><a href="{url}" style="background:#213a6b;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Upload my documents</a></p>""",
+        org="EnrollEngineer",
     )
-    return subject, text, html
+    return INVITE_SUBJECT, text, html
 
 
 def otp_email(name: str, code: str, minutes: int) -> tuple[str, str, str]:

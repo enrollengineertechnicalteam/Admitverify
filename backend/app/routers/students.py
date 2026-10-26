@@ -53,9 +53,11 @@ from ..services import (
     latest_invite,
     next_registration_id,
     now,
+    portal_link,
     status_counts,
     student_out,
 )
+from ..security import invite_token_for
 
 router = APIRouter(prefix="/students", tags=["students"])
 
@@ -224,7 +226,9 @@ def register_student(
           entity_id=s.id, detail={"registration_id": s.registration_id})
     inv = issue_invite(db, request, background, s, actor)
     db.commit()
-    return student_out(s, inv)
+    out = student_out(s, inv)
+    out.upload_url = portal_link(invite_token_for(inv.id)[0])  # still shown if the email cannot be sent
+    return out
 
 
 # ───────────────────────── bulk CSV (FR-1.2) ─────────────────────────
@@ -438,7 +442,9 @@ def resend_invite(student_id: str, request: Request, background: BackgroundTasks
     s = _load(db, student_id, actor)
     inv = issue_invite(db, request, background, s, actor, action="invite.resent")
     db.commit()
-    return student_out(s, inv)
+    out = student_out(s, inv)
+    out.upload_url = portal_link(invite_token_for(inv.id)[0])
+    return out
 
 
 @router.post("/{student_id}/invite/revoke", response_model=StudentOut)

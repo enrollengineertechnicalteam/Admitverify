@@ -46,6 +46,7 @@ export interface Student {
   created_at: string;
   invite_expires_at: string | null;
   invite_state: InviteState | null;
+  upload_url?: string | null;
 }
 
 export interface StudentPage {

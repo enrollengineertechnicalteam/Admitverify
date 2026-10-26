@@ -35,15 +35,18 @@ services:
       AV_ENV: dev
       AV_DATABASE_URL: postgresql+psycopg://admitverify:admitverify@db:5432/admitverify
       AV_SECRET_KEY: ${AV_SECRET_KEY:-dev-only-change-me-0123456789abcdef0123456789abcdef}
-      AV_PUBLIC_APP_URL: http://localhost:3000
-      # Mailpit by default. For Gmail set SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USE_TLS=true,
-      # SMTP_USER and SMTP_PASSWORD (an app password) in a .env file next to this one.
+      # The address students open the upload link on; set it to your domain in production.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      # Email goes to Mailpit while SMTP_USER is empty. Put SMTP_USER (your Gmail address) and SMTP_PASSWORD
+      # (a 16-character Google App Password) in a .env file next to this one and it goes through Gmail
+      # (smtp.gmail.com, STARTTLS on 587; use SMTP_PORT=465 for SSL). Leave SMTP_HOST empty and SMTP_PORT at 0 for those defaults.
       AV_EMAIL_BACKEND: smtp
-      SMTP_HOST: ${SMTP_HOST:-mailpit}
-      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-0}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      AV_SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       # Student documents and AI extraction (Button 1 needs a Groq key from https://console.groq.com/keys).
       AV_UPLOAD_DIR: /app/uploads
       GROQ_API_KEY: ${GROQ_API_KEY:-}

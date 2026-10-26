@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     secret_key: str = "dev-only-change-me-0123456789abcdef0123456789abcdef"
 
     # Public URL of the web app, used to build invite links in emails.
-    public_app_url: str = "http://localhost:3000"
+    public_app_url: str = Field("http://localhost:3000", validation_alias=AliasChoices("PUBLIC_BASE_URL", "FRONTEND_URL", "AV_PUBLIC_APP_URL"))
 
     # Sessions
     admin_session_minutes: int = 30          # idle timeout, sliding (section 13.2)
@@ -34,12 +34,13 @@ class Settings(BaseSettings):
     # Email
     email_backend: Literal["console", "smtp"] = "console"
     # Plain SMTP_* names (as in the deployment notes) work as well as the AV_ ones.
-    smtp_host: str = Field("smtp.gmail.com", validation_alias=AliasChoices("SMTP_HOST", "AV_SMTP_HOST"))
-    smtp_port: int = Field(587, validation_alias=AliasChoices("SMTP_PORT", "AV_SMTP_PORT"))
+    # Empty host / port 0 mean "the default for the mode": Mailpit (mailpit:1025) when SMTP_USER is empty, Gmail (587) when it is set.
+    smtp_host: str = Field("", validation_alias=AliasChoices("SMTP_HOST", "AV_SMTP_HOST"))
+    smtp_port: int = Field(0, validation_alias=AliasChoices("SMTP_PORT", "AV_SMTP_PORT"))
     smtp_username: str = Field("", validation_alias=AliasChoices("SMTP_USER", "AV_SMTP_USERNAME"))
     smtp_password: str = Field("", validation_alias=AliasChoices("SMTP_PASSWORD", "AV_SMTP_PASSWORD"))
-    smtp_use_tls: bool = True
-    email_from: str = "AdmitVerify <no-reply@example.org>"
+    smtp_use_tls: bool = Field(True, validation_alias=AliasChoices("SMTP_USE_TLS", "AV_SMTP_USE_TLS"))  # STARTTLS when logging in on a port other than 465
+    email_from: str = Field("", validation_alias=AliasChoices("SMTP_FROM_EMAIL", "AV_EMAIL_FROM"))  # empty: "EnrollEngineer <SMTP_USER>"
     org_name: str = "AdmitVerify"
 
     # Student portal: the emailed /portal/<token> link opens without the 6-digit code (demo default).

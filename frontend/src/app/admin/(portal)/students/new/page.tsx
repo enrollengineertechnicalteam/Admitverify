@@ -27,6 +27,12 @@ export default function NewStudentPage() {
             An upload link is on its way to <span className="font-semibold text-text">{created.email}</span>. It works until{" "}
             {fmtDate(created.invite_expires_at)}.
           </p>
+          {created.upload_url && (
+            <div className="mx-auto mt-4 max-w-md">
+              <p className="text-xs text-muted">If the email does not arrive, send the student this link yourself:</p>
+              <p className="mt-1 break-all rounded border border-rule bg-paper px-3 py-2 text-xs tabular text-text">{created.upload_url}</p>
+            </div>
+          )}
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Button
               variant="secondary"

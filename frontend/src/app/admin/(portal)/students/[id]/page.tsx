@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useAdmin } from "@/components/admin-shell";
 import { CopyLinkButton } from "@/components/copy-link";
 import { DocVerify } from "@/components/doc-verify";
+import { SendLinkButton } from "@/components/send-link";
 import { StudentForm, toPayload, valuesFromStudent } from "@/components/student-form";
 import { Button, cx, Notice, Spinner, StatusBadge } from "@/components/ui";
 import { ApiError, INVITE_LABEL, STATUS_LABEL, STATUS_ORDER, type Activity, type StudentDetail } from "@/lib/api";
@@ -22,6 +23,8 @@ const ACTION_TEXT: Record<string, string> = {
   "otp.sent": "Sign-in code emailed",
   "otp.failed": "Entered a wrong sign-in code",
   "otp.verified": "Signed in with the code",
+  "invite.emailed": "Upload link re-emailed",
+  "email.failed": "Email could not be sent",
   "document.uploaded": "Uploaded a document",
   "document.extracted": "AI extraction run",
   "document.verified": "Rule verification run",
@@ -119,7 +122,21 @@ export default function StudentPage() {
           <section className="rounded-lg border border-rule bg-surface">
             <div className="flex items-center justify-between border-b border-rule px-5 py-3">
               <h2 className="font-semibold">Registration details</h2>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <SendLinkButton
+                  studentId={s.id}
+                  resend={d.emails.some((m) => m.kind === "invite")}
+                  onResult={(r) => {
+                    if (r.ok) {
+                      setFlash(r.message);
+                      setError(null);
+                    } else {
+                      setError(r.message);
+                      setFlash(null);
+                    }
+                    load();
+                  }}
+                />
                 <CopyLinkButton studentId={s.id} onError={setError} />
                 {editable && !editing && (
                   <button className="text-sm font-semibold text-ink hover:underline" onClick={() => setEditing(true)}>

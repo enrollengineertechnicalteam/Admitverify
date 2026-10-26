@@ -161,6 +161,14 @@ class StudentOut(BaseModel):
     created_at: datetime
     invite_expires_at: datetime | None = None
     invite_state: str | None = None  # active | opened | used | expired | revoked | none
+    upload_url: str | None = None  # the student's /portal link; set when a link has just been made
+
+
+class InviteSendOut(BaseModel):
+    url: str
+    email: str
+    status: str  # sent | failed
+    error: str | None = None
 
 
 class StudentPage(BaseModel):
