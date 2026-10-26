@@ -9,8 +9,8 @@ import { fmtDateTime } from "@/lib/format";
 
 type Step = "extract-ai" | "verify-rules";
 const STEP_LABEL: Record<Step, string> = {
-  "extract-ai": "1. Extract Data via Groq AI",
-  "verify-rules": "2. Verify with RapidFuzz + Python Rules",
+  "extract-ai": "Extract data",
+  "verify-rules": "Verify",
 };
 
 /** Admin document panel: preview, Button A (extract) and Button B (verify), for one document or all. */
@@ -79,6 +79,7 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
         key={step}
         variant={step === "extract-ai" ? "primary" : "secondary"}
         className={small ? "min-h-8 px-3 text-xs" : undefined}
+        title={uploadId ? "Runs on this document only" : "Runs on every uploaded document"}
         busy={busy === `${step}:${uploadId ?? "all"}`}
         disabled={!!busy}
         onClick={() => run(step, uploadId)}

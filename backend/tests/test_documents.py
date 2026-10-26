@@ -29,6 +29,11 @@ def status_of(res, field):
     return next(r["status"] for r in res["rows"] if r["field"] == field)
 
 
+def fields(res):
+    """The compared fields, without the document-title row that every matrix starts with."""
+    return [r["field"] for r in res["rows"] if r["field"] != "title"]
+
+
 # ── rule engine ──
 
 def test_name_order_and_honorifics():
@@ -42,14 +47,14 @@ def test_name_order_and_honorifics():
 def test_ssc_all_match():
     res = verify.run_rules(FACTS, {"ssc": SSC}, TODAY)["ssc"]
     assert res["ok"], res["rows"]
-    assert [r["field"] for r in res["rows"]] == ["name", "board"]  # no father, DOB or marks on the SSC
+    assert fields(res) == ["name", "board"]  # no father, DOB or marks on the SSC
 
 
 def test_ssc_skips_father_dob_and_marks_but_still_checks_name_and_board():
     ssc = {**SSC, "extracted_father_name": "SOMEONE ELSE", "extracted_dob": "1999-01-01",
            "extracted_marks_obtained": 1.0, "extracted_total_marks_or_percentage": 2.0}
     res = verify.run_rules(FACTS, {"ssc": ssc}, TODAY)["ssc"]
-    assert [r["field"] for r in res["rows"]] == ["name", "board"] and res["ok"]
+    assert fields(res) == ["name", "board"] and res["ok"]
     wrong_name = verify.run_rules(FACTS, {"ssc": {**SSC, "extracted_student_name": "AMIT SURESH PATIL"}}, TODAY)["ssc"]
     assert status_of(wrong_name, "name") == "MISMATCH"
     wrong_board = verify.run_rules(FACTS, {"ssc": {**SSC, "extracted_board_or_authority": "CBSE"}}, TODAY)["ssc"]
@@ -294,7 +299,7 @@ def test_extract_then_verify_end_to_end(admin, monkeypatch):
 
     p = c.get(f"/api/v1/portal/{token}").json()
     assert p["overall_status"] == "Mismatch Found"
-    assert p["slots"][SSC_SLOT]["upload"]["matrix"][0]["status"] in ("MATCH", "FUZZY_MATCH")
+    assert next(r for r in p["slots"][SSC_SLOT]["upload"]["matrix"] if r["field"] == "name")["status"] in ("MATCH", "FUZZY_MATCH")
     assert admin.get(f"{base}/documents/{ids['ssc']}/file").headers["content-type"] == "image/png"
 
 
@@ -575,25 +580,24 @@ def test_ncl_domicile_and_gap_check_name_father_and_validity():
     ex = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="SHRI SURESH PATIL", issue_date="2026-05-01")
     for key in ("ncl", "domicile", "gap"):
         res = verify.run_rules(FACTS, {key: ex}, TODAY)[key]
-        assert [r["field"] for r in res["rows"]] == ["name", "father", "issue_date"] and res["ok"], key
+        assert fields(res) == ["name", "father", "issue_date"] and res["ok"], key
     stale = verify.run_rules(FACTS, {"ncl": {**ex, "valid_till_date": "2026-03-31"}}, TODAY)["ncl"]
     assert stale["flags"] == ["EXPIRED"] and not stale["ok"]
     assert status_of(verify.run_rules(FACTS, {"domicile": {**ex, "extracted_father_name": "GANESH PATIL"}}, TODAY)["domicile"], "father") == "MISMATCH"
     assert status_of(verify.run_rules(FACTS, {"gap": doc(extracted_student_name="SOMEONE ELSE")}, TODAY)["gap"], "name") == "MISMATCH"
 
 
-def test_income_and_defence_certificates_issued_in_the_fathers_name_pass():
-    for key in ("income", "defence"):
-        res = verify.run_rules(FACTS, {key: doc(extracted_student_name="GANESH KRISHNA DESHMUKH")}, TODAY)[key]  # neither the student nor the father
-        assert status_of(res, "name") == "MISMATCH", key
-        res = verify.run_rules(FACTS, {key: doc(extracted_student_name="SHRI SURESH PATIL", extracted_annual_income=250000)}, TODAY)[key]
-        assert res["ok"] and status_of(res, "name") == "MATCH" and status_of(res, "father") == "MATCH", key
-        assert next(r for r in res["rows"] if r["field"] == "name")["remark"] == "Issued in the father's name."
-        own = verify.run_rules(FACTS, {key: doc(extracted_student_name="RAHUL SURESH PATIL", extracted_father_name="SURESH PATIL")}, TODAY)[key]
-        assert own["ok"]
-    # a certificate issued to the father is not a different person in the cross-document check
-    out = verify.run_rules(FACTS, {"ssc": SSC, "income": doc(extracted_student_name="SURESH PATIL")}, TODAY)
-    assert out["income"]["flags"] == [] and out["income"]["ok"]
+def test_defence_certificate_issued_in_the_fathers_name_passes():
+    res = verify.run_rules(FACTS, {"defence": doc(extracted_student_name="GANESH KRISHNA DESHMUKH")}, TODAY)["defence"]  # neither the student nor the father
+    assert status_of(res, "name") == "MISMATCH"
+    res = verify.run_rules(FACTS, {"defence": doc(extracted_student_name="SHRI SURESH PATIL")}, TODAY)["defence"]
+    assert res["ok"] and status_of(res, "name") == "MATCH" and status_of(res, "father") == "MATCH"
+    assert next(r for r in res["rows"] if r["field"] == "name")["remark"] == "Issued in the father's name."
+    own = verify.run_rules(FACTS, {"defence": doc(extracted_student_name="RAHUL SURESH PATIL", extracted_father_name="SURESH PATIL")}, TODAY)["defence"]
+    assert own["ok"]
+    # a certificate issued to the father is not a different person in the cross-document check ...
+    out = verify.run_rules(FACTS, {"ssc": SSC, "defence": doc(extracted_student_name="SURESH PATIL")}, TODAY)
+    assert out["defence"]["flags"] == [] and out["defence"]["ok"]
     # ... but other documents still must be the student
     other = verify.run_rules(FACTS, {"ssc": SSC, "ncl": doc(extracted_student_name="GANESH KRISHNA DESHMUKH")}, TODAY)["ncl"]
     assert "CROSS_DOC_IDENTITY_MISMATCH" in other["flags"]
@@ -602,14 +606,14 @@ def test_income_and_defence_certificates_issued_in_the_fathers_name_pass():
 def test_cet_and_jee_marks_are_compared_only_when_registered_and_father_is_not_checked():
     cet = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="NOT CHECKED", extracted_total_marks_or_percentage=95.12)
     res = verify.run_rules({**FACTS, "cet_marks": 95.12}, {"mht_cet": cet}, TODAY)["mht_cet"]
-    assert [r["field"] for r in res["rows"]] == ["name", "marks"] and res["ok"]
+    assert fields(res) == ["name", "marks"] and res["ok"]
     assert status_of(verify.run_rules({**FACTS, "cet_marks": 80.0}, {"mht_cet": cet}, TODAY)["mht_cet"], "marks") == "MISMATCH"
-    assert [r["field"] for r in verify.run_rules(FACTS, {"mht_cet": cet}, TODAY)["mht_cet"]["rows"]] == ["name"]  # nothing registered to compare
+    assert fields(verify.run_rules(FACTS, {"mht_cet": cet}, TODAY)["mht_cet"]) == ["name"]  # nothing registered to compare
     jee = verify.run_rules({**FACTS, "jee_marks": 91.0}, {"jee": doc(extracted_student_name="RAHUL PATIL SURESH", extracted_total_marks_or_percentage=91.0)}, TODAY)["jee"]
     assert jee["ok"] and status_of(jee, "marks") == "MATCH"
     hsc = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="WRONG FATHER", extracted_board_or_authority="Maharashtra State Board",
               extracted_marks_obtained=82.5)
-    assert "father" not in [r["field"] for r in verify.run_rules(FACTS, {"hsc": hsc}, TODAY)["hsc"]["rows"]]
+    assert "father" not in fields(verify.run_rules(FACTS, {"hsc": hsc}, TODAY)["hsc"])
 
 
 def test_vj_and_nt_use_their_full_forms():
@@ -881,3 +885,131 @@ def test_download_all_documents_is_one_merged_pdf(admin):
     assert "HSC Marksheet - AV-2026-000001" in merged[1].get_text() and "line 3" in merged[1].get_text()  # original page kept
     assert merged[0].rect.width == 595 and len(merged[0].get_images()) == 1  # image placed on an A4 page
     assert admin.get("/api/v1/admin/students/nope/uploads/download-all-pdf").status_code == 404
+
+
+# -- income certificate rules, and the document title / slot match --
+
+def income(**over):
+    return doc(**{"extracted_document_title": "INCOME CERTIFICATE", "extracted_father_name": "SHRI SURESH PATIL", "valid_till_date": "2027-03-31", **over})
+
+
+def run_slot(slot, ex, facts=None):
+    return verify.run_rules(facts or FACTS, {slot: ex}, TODAY)[slot]
+
+
+def test_income_skips_the_student_name_and_requires_the_fathers_name():
+    res = run_slot("income", income())
+    assert fields(res) == ["father", "validity"] and res["ok"]  # there is no student-name row
+    assert status_of(res, "father") == "MATCH"
+    assert run_slot("income", doc(extracted_student_name="SURESH PATIL", valid_till_date="2027-03-31"))["ok"]  # the holder in either field
+    assert run_slot("income", income(extracted_student_name="SOMEBODY ELSE"))["ok"]  # the student's own name is never compared
+    wrong = run_slot("income", income(extracted_father_name="GANESH KRISHNA DESHMUKH"))
+    assert status_of(wrong, "father") == "MISMATCH" and not wrong["ok"] and "does not match the father" in verify.remarks(wrong)
+    missing = run_slot("income", doc(valid_till_date="2027-03-31"))
+    assert status_of(missing, "father") == "MISSING" and not missing["ok"]
+    assert status_of(run_slot("income", income(extracted_father_name="SURESH")), "father") == "MATCH"  # the given name is enough
+
+
+def test_income_is_left_out_of_the_same_student_check():
+    out = verify.run_rules(FACTS, {"ssc": SSC, "income": income(extracted_student_name="TOTALLY DIFFERENT PERSON")}, TODAY)
+    assert out["income"]["flags"] == [] and "cross_doc" not in fields(out["income"]) and out["income"]["ok"]
+
+
+@pytest.mark.parametrize("extra,expected,flags", [
+    ({"valid_till_date": "2027-03-31"}, "MATCH", []),
+    ({"valid_till_date": "2026-10-25"}, "MATCH", []),  # valid through today
+    ({"valid_till_date": "2026-03-31"}, "MISMATCH", ["EXPIRED"]),
+    ({"valid_till_date": None, "issue_date": "2026-05-01"}, "MATCH", []),  # financial year 2026-27 runs to 31 March 2027
+    ({"valid_till_date": None, "issue_date": "2026-02-10"}, "MISMATCH", []),  # that year ended on 31 March 2026
+    ({"valid_till_date": None, "issue_date": "2025-06-01"}, "MISMATCH", []),
+    ({"valid_till_date": None}, "MISSING", []),
+])
+def test_income_must_be_valid_for_the_current_year(extra, expected, flags):
+    res = run_slot("income", {**income(), **extra})
+    assert status_of(res, "validity") == expected and res["flags"] == flags
+    assert res["ok"] is (expected == "MATCH")
+    assert "valid_till" not in fields(res)  # the validity row replaces the generic one
+
+
+RIGHT_TITLES = [
+    ("income", "Income Certificate"), ("income", "CERTIFICATE OF INCOME"), ("income", "Annual Income Certificate"),
+    ("income", "INCOME CERTIFICATE (उत्पन्नाचा दाखला)"), ("income", "उत्पन्नाचे प्रमाणपत्र"), ("income", "मिळकतीचा दाखला"),
+    ("mht_cet", "MHT-CET 2026 Score Card"), ("mht_cet", "State Common Entrance Test Cell"), ("mht_cet", "PCM Group Scorecard"),
+    ("jee", "JEE (Main) Scorecard"), ("jee", "Joint Entrance Examination"), ("jee", "National Testing Agency"),
+    ("ssc", "Secondary School Certificate Examination"), ("ssc", "STATEMENT OF MARKS (CLASS X)"), ("ssc", "10th Standard Marksheet"),
+    ("hsc", "Higher Secondary Certificate Examination"), ("hsc", "Class XII Statement of Marks"), ("hsc", "HSC Marksheet"),
+    ("lc", "School Leaving Certificate"), ("lc", "Transfer Certificate"), ("lc", "शाळा सोडल्याचा दाखला"),
+    ("caste", "CASTE CERTIFICATE"), ("caste", "जातीचा दाखला"), ("caste", "जात प्रमाणपत्र"), ("caste", "Certificate of Scheduled Caste"),
+    ("caste_validity", "Caste Validity Certificate"), ("caste_validity", "CERTIFICATE OF VALIDITY"), ("caste_validity", "जात वैधता प्रमाणपत्र"),
+    ("caste_validity", "Scrutiny Committee"),
+    ("ncl", "Non-Creamy Layer Certificate"), ("ncl", "NON CREAMY LAYER"), ("ncl", "उन्नत व प्रगत गटात मोडत नसल्याचे प्रमाणपत्र"),
+    ("domicile", "Domicile Certificate"), ("domicile", "Nationality Certificate"), ("domicile", "अधिवास व राष्ट्रीयत्व प्रमाणपत्र"),
+    ("ews", "Economically Weaker Section Certificate"), ("ews", "EWS Certificate"), ("ews", "आर्थिकदृष्ट्या दुर्बल घटक"),
+    ("gap", "Gap Certificate"), ("gap", "AFFIDAVIT"), ("gap", "प्रतिज्ञापत्र"),
+    ("defence", "Defence Certificate"), ("defence", "Ex-Serviceman Certificate"), ("defence", "Zilla Sainik Welfare"), ("defence", "Active Service Certificate"),
+    ("pwd", "Disability Certificate"), ("pwd", "Person with Disability"), ("pwd", "UDID PWD"), ("pwd", "Divyang Certificate"),
+]
+
+
+@pytest.mark.parametrize("slot,title", RIGHT_TITLES)
+def test_the_right_title_matches_its_slot(slot, title):
+    res = run_slot(slot, doc(extracted_document_title=title))
+    assert status_of(res, "title") == "MATCH", (slot, title)
+
+
+@pytest.mark.parametrize("slot,title,found", [
+    ("income", "SECONDARY SCHOOL CERTIFICATE STATEMENT OF MARKS", "SSC Marksheet"),
+    ("income", "Domicile and Nationality Certificate", "Domicile & Nationality Certificate"),
+    ("income", "CASTE CERTIFICATE", "Caste Certificate"),
+    ("caste", "CERTIFICATE OF CASTE VALIDITY", "Caste Validity Certificate"),
+    ("caste_validity", "Caste Certificate", "Caste Certificate"),
+    ("ssc", "HIGHER SECONDARY CERTIFICATE", "HSC Marksheet"),
+    ("ssc", "Class XII Statement of Marks", "HSC Marksheet"),
+    ("hsc", "SECONDARY SCHOOL CERTIFICATE", "SSC Marksheet"),
+    ("hsc", "Class X Statement of Marks", "SSC Marksheet"),
+    ("lc", "INCOME CERTIFICATE", "Income Certificate"),
+    ("ncl", "उत्पन्नाचा दाखला", "Income Certificate"),
+])
+def test_a_wrong_document_in_a_slot_is_flagged(slot, title, found):
+    res = run_slot(slot, doc(extracted_document_title=title))
+    assert status_of(res, "title") == "MISMATCH" and not res["ok"]
+    expected = verify.TITLES[slot][0]
+    assert next(r for r in res["rows"] if r["field"] == "title")["remark"] == f"Wrong document uploaded: expected {expected}, found {found}"
+
+
+def test_a_title_nothing_recognises_and_a_missing_title():
+    res = run_slot("income", doc(extracted_document_title="Electricity Bill", extracted_father_name="SURESH PATIL", valid_till_date="2027-03-31"))
+    assert next(r for r in res["rows"] if r["field"] == "title")["remark"] == "Wrong document uploaded: expected Income Certificate, the title reads 'Electricity Bill'"
+    assert not res["ok"]
+    no_title = run_slot("income", doc(extracted_father_name="SURESH PATIL", valid_till_date="2027-03-31"))
+    assert status_of(no_title, "title") == "MISSING" and no_title["ok"]  # nothing to compare, so it cannot fail the document
+    assert "Document title" not in (verify.remarks(no_title) or "")
+    cross = verify.run_rules(FACTS, {"ssc": {**SSC, "extracted_document_title": "Statement of Marks"}, "income": income()}, TODAY)
+    assert status_of(cross["ssc"], "title") == "MATCH" and cross["ssc"]["ok"]
+
+
+def test_every_slot_has_a_title_row_first_and_a_name():
+    from app.documents import LABELS
+
+    assert set(verify.TITLES) == set(verify.REQUIRED) == set(LABELS)
+    for slot in verify.TITLES:
+        assert run_slot(slot, doc())["rows"][0]["field"] == "title", slot
+
+
+def test_the_title_is_extracted_and_asked_for_on_every_document(monkeypatch):
+    assert "extracted_document_title" in vision.ExtractedDoc.model_fields
+    for key in [*verify.TITLES, None]:
+        prompt = vision.system_prompt(key)
+        assert "extracted_document_title" in prompt and "INCOME CERTIFICATE (उत्पन्नाचा दाखला)" in prompt, key
+    income_prompt = vision.system_prompt("income")
+    for needle in ("श्री.", "issued in the name of the father", "extracted_father_name", "31 March", "उत्पन्नाचे प्रमाणपत्र", "मिळकतीचा दाखला"):
+        assert needle in income_prompt, needle
+
+    monkeypatch.setattr(get_settings(), "groq_api_key", "k")
+    reply = '{"extracted_document_title": "INCOME CERTIFICATE (उत्पन्नाचा दाखला)", "extracted_father_name": "SURESH PATIL", "extracted_annual_income": 250000}'
+    monkeypatch.setattr(vision.httpx, "post", lambda *a, **k: FakeResp(content=reply))
+    ex = vision.extract(png_bytes(sharp_png()), "image/png", "income")
+    assert ex.extracted_document_title.startswith("INCOME CERTIFICATE") and ex.extracted_father_name == "SURESH PATIL"
+    # a title alone does not make a scan readable; a holder's name does
+    assert vision.looks_unreadable(vision.ExtractedDoc(extracted_document_title="INCOME CERTIFICATE"))
+    assert not vision.looks_unreadable(ex)

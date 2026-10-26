@@ -22,6 +22,7 @@ class VisionNotConfigured(RuntimeError):
 
 class ExtractedDoc(BaseModel):
     document_type_detected: str | None = None
+    extracted_document_title: str | None = None  # the heading printed on the document, in English
     extracted_student_name: str | None = None
     extracted_father_name: str | None = None
     extracted_mother_name: str | None = None
@@ -39,10 +40,15 @@ PROMPT = """You read Indian engineering-admission documents: Maharashtra State B
 Leaving / Transfer Certificates, CET and JEE scorecards, and caste, caste validity, PWD and defence certificates.
 Headers and fields may be in English, Marathi or Hindi (Devanagari). Read the image carefully.
 Reply with one JSON object and nothing else, using exactly these keys:
-document_type_detected, extracted_student_name, extracted_father_name, extracted_mother_name, extracted_dob,
+document_type_detected, extracted_document_title, extracted_student_name, extracted_father_name, extracted_mother_name, extracted_dob,
 extracted_board_or_authority, extracted_caste_category, extracted_marks_obtained,
 extracted_total_marks_or_percentage, issue_date, valid_till_date.
 Rules:
+- extracted_document_title: the title or heading printed at the top of the document, in English capital letters. Translate a Marathi or Hindi title and keep the
+  original after it, e.g. INCOME CERTIFICATE (उत्पन्नाचा दाखला). Common titles: शाळा सोडल्याचा दाखला = LEAVING CERTIFICATE, जातीचा दाखला / जात प्रमाणपत्र = CASTE CERTIFICATE,
+  जात वैधता प्रमाणपत्र = CASTE VALIDITY CERTIFICATE, उन्नत व प्रगत गटात मोडत नसल्याचे प्रमाणपत्र = NON-CREAMY LAYER CERTIFICATE,
+  उत्पन्नाचा दाखला / उत्पन्नाचे प्रमाणपत्र / मिळकतीचा दाखला = INCOME CERTIFICATE, अधिवास व राष्ट्रीयत्व प्रमाणपत्र = DOMICILE AND NATIONALITY CERTIFICATE,
+  प्रतिज्ञापत्र = AFFIDAVIT, आर्थिकदृष्ट्या दुर्बल घटक = ECONOMICALLY WEAKER SECTION CERTIFICATE.
 - Names: English capital letters (transliterate Devanagari), spelled exactly as on the document.
 - Dates: YYYY-MM-DD, with Devanagari digits converted to 0-9. null when the date is absent.
 - extracted_caste_category: the constitutional category written in full as printed (e.g. Other Backward Class). If only an abbreviation is printed, return it unchanged.
@@ -87,10 +93,11 @@ NCL_PROMPT = """This document is a Non-Creamy Layer certificate (उन्नत
 Return the candidate's name and father's name, the category or the non-creamy-layer statement in extracted_caste_category (the full category name as printed),
 the issue date, and valid_till_date: the validity is strict (often up to 31 March of the admission year), so read it carefully."""
 
-INCOME_PROMPT = """This document is an Income Certificate (उत्पन्नाचा दाखला) issued by the Tehsildar / MahaOnline, often in Marathi.
-extracted_student_name is the person the certificate is for; when the student is named as son, daughter or ward, use the student's name there and put the parent in
-extracted_father_name. If only the parent is named, put that name in extracted_student_name. Put the annual income as a number in extracted_annual_income,
-and read issue_date and valid_till_date."""
+INCOME_PROMPT = """This document is an Income Certificate (उत्पन्नाचा दाखला / उत्पन्नाचे प्रमाणपत्र / मिळकतीचा दाखला) issued by the Tehsildar / MahaOnline, often in Marathi.
+In Maharashtra it is issued in the name of the father or parent, not the student. Take the applicant / holder printed on it (श्री. / श्रीमती ...) and put that
+name in extracted_father_name. If a son, daughter or ward is also named, put that name in extracted_student_name; otherwise leave it null.
+Put the annual income as a number in extracted_annual_income. Read issue_date and valid_till_date carefully: the certificate is valid for one financial year,
+usually until 31 March, so convert that date to YYYY-MM-DD."""
 
 DOMICILE_PROMPT = """This document is a Domicile and Nationality certificate (अधिवास व राष्ट्रीयत्व प्रमाणपत्र) issued by a Maharashtra Tehsildar / Executive Magistrate.
 Return the student's name and father's name, the issuing authority and state in extracted_board_or_authority (for example "Maharashtra", and the nationality "Indian" if printed), and issue_date."""
@@ -120,8 +127,8 @@ def system_prompt(doc_key: str | None) -> str:
 
 def looks_unreadable(ex: ExtractedDoc) -> bool:
     """No name and almost nothing else: the scan is too blurry or dark for the model to read."""
-    others = [v for k, v in ex.model_dump().items() if k not in ("document_type_detected", "extracted_student_name")]
-    return not ex.extracted_student_name and sum(v is not None for v in others) < 2
+    others = [v for k, v in ex.model_dump().items() if k not in ("document_type_detected", "extracted_document_title", "extracted_student_name")]
+    return not (ex.extracted_student_name or ex.extracted_father_name) and sum(v is not None for v in others) < 2
 
 
 def _fit(image: bytes, mime: str) -> tuple[bytes, str]:

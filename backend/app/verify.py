@@ -7,6 +7,7 @@ with status MATCH | FUZZY_MATCH | MISMATCH | MISSING, plus flags (EXPIRED, CROSS
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date
 
 from rapidfuzz import fuzz
@@ -27,7 +28,7 @@ REQUIRED = {
     "caste": ("name", "category"),
     "caste_validity": ("name", "category"),
     "ncl": ("name",),
-    "income": ("name",),
+    "income": ("father",),  # issued in the parent's name, so the holder is checked against the father, not the student
     "domicile": ("name",),
     "gap": ("name",),
     "ews": ("name", "category"),
@@ -37,12 +38,35 @@ REQUIRED = {
 # The father's name is compared on these (mandatory on the LC, otherwise whenever the document prints one).
 FATHER_CHECKED = {"lc", "caste", "caste_validity", "ncl", "income", "domicile", "ews", "gap", "defence"}
 # Often issued to a parent, naming the student only as ward: a name that matches the father also passes.
-PARENT_ISSUED = {"income", "defence"}
+PARENT_ISSUED = {"defence"}
+# Left out of the same-student check: the name on an income certificate is the parent's.
+SKIP_CROSS = {"income"}
+RANK = {"MATCH": 2, "FUZZY_MATCH": 1, "MISMATCH": 0, "MISSING": -1}
 LABELS = {
     "name": "Student name", "father": "Father's name", "dob": "Date of birth", "board": "Board",
     "category": "Category", "marks": "Marks", "issue_date": "Issue date", "valid_till": "Valid till",
-    "cross_doc": "Same student as SSC marksheet",
+    "cross_doc": "Same student as SSC marksheet", "title": "Document title", "validity": "Validity / Current Year",
 }
+
+# Document title / slot match: the name of each upload slot and the words its heading should contain (English and Marathi),
+# so a file put in the wrong slot is caught. A heading that also holds an exclusion belongs to a neighbouring slot.
+TITLES = {
+    "mht_cet": ("MHT-CET Marksheet", ["MHT-CET", "STATE COMMON ENTRANCE TEST", "SCORECARD", "PCM", "PCB"]),
+    "jee": ("JEE Marksheet", ["JEE", "JOINT ENTRANCE EXAMINATION", "NATIONAL TESTING AGENCY", "NTA"]),
+    "ssc": ("SSC Marksheet", ["SECONDARY SCHOOL CERTIFICATE", "SSC", "STATEMENT OF MARKS", "CLASS X", "10TH"]),
+    "hsc": ("HSC Marksheet", ["HIGHER SECONDARY CERTIFICATE", "HSC", "CLASS XII", "12TH"]),
+    "lc": ("Leaving Certificate", ["LEAVING CERTIFICATE", "SCHOOL LEAVING", "COLLEGE LEAVING", "TRANSFER CERTIFICATE", "शाळा सोडल्याचा दाखला"]),
+    "caste": ("Caste Certificate", ["CASTE CERTIFICATE", "जातीचा दाखला", "जात प्रमाणपत्र", "SCHEDULED CASTE", "OTHER BACKWARD CLASS", "NOMADIC TRIBE", "VIMUKTA JATI"]),
+    "caste_validity": ("Caste Validity Certificate", ["CASTE VALIDITY", "CERTIFICATE OF VALIDITY", "जात वैधता प्रमाणपत्र", "SCRUTINY COMMITTEE"]),
+    "ncl": ("Non-Creamy Layer Certificate", ["NON-CREAMY LAYER", "NON CREAMY LAYER", "उन्नत व प्रगत गटात मोडत नसल्याचे प्रमाणपत्र"]),
+    "income": ("Income Certificate", ["INCOME CERTIFICATE", "CERTIFICATE OF INCOME", "ANNUAL INCOME CERTIFICATE", "उत्पन्नाचा दाखला", "उत्पन्नाचे प्रमाणपत्र", "मिळकतीचा दाखला"]),
+    "domicile": ("Domicile & Nationality Certificate", ["DOMICILE", "NATIONALITY", "अधिवास", "राष्ट्रीयत्व"]),
+    "ews": ("EWS Certificate", ["ECONOMICALLY WEAKER SECTION", "EWS", "आर्थिकदृष्ट्या दुर्बल घटक"]),
+    "gap": ("Gap Certificate", ["GAP CERTIFICATE", "AFFIDAVIT", "प्रतिज्ञापत्र"]),
+    "defence": ("Defence Certificate", ["DEFENCE", "EX-SERVICEMAN", "SAINIK", "ACTIVE SERVICE"]),
+    "pwd": ("PWD / Disability Certificate", ["DISABILITY", "PERSON WITH DISABILITY", "PWD", "DIVYANG"]),
+}
+TITLE_EXCLUDES = {"ssc": ["HIGHER SECONDARY", "CLASS XII", "12TH"], "caste": ["VALIDITY"]}
 # Caste and validity certificates state the category in full, so only the full form of the category the admin
 # registered counts; an abbreviation such as OBC or SC alone does not verify.
 FULL_FORMS = {
@@ -102,8 +126,7 @@ def father_match(registered: str | None, ex_father: str | None, ex_name: str | N
     if len(toks) < 3:
         return "MISSING", 0
     # The father's name is the middle token in "FIRST FATHER SURNAME" and the last in "SURNAME FIRST FATHER".
-    rank = {"MATCH": 2, "FUZZY_MATCH": 1, "MISMATCH": 0, "MISSING": -1}
-    return max((_father_vs(reg, [t], student) for t in (toks[1], toks[-1])), key=lambda r: (rank[r[0]], r[1]))
+    return max((_father_vs(reg, [t], student) for t in (toks[1], toks[-1])), key=lambda r: (RANK[r[0]], r[1]))
 
 
 BOARD_NAMES = {
@@ -148,6 +171,57 @@ def form_score(forms: list[str], text: str | None) -> int:
     return round(max(scores)) if t else 0
 
 
+def norm_title(s: str | None) -> str:
+    """Upper case, punctuation to spaces; keeps Devanagari letters and their vowel signs."""
+    out = []
+    for ch in (s or "").upper():
+        cat = unicodedata.category(ch)
+        out.append(ch if ch.isalnum() or cat.startswith("M") else "" if cat == "Cf" else " ")
+    return " ".join("".join(out).split())
+
+
+def _keyword_in(text: str, keyword: str) -> bool:
+    kw = norm_title(keyword)
+    if not kw.isascii():
+        return kw in text
+    if re.search(r"(?<![A-Z0-9])" + re.escape(kw) + r"(?![A-Z0-9])", text):  # whole words: "CLASS X" is not "CLASS XII"
+        return True
+    return len(kw) >= 12 and fuzz.partial_ratio(kw, text) >= 90  # tolerate a misread letter in a long phrase
+
+
+def title_slots(text: str) -> list[str]:
+    """The upload slots whose heading words the text contains."""
+    return [k for k, (_, words) in TITLES.items() if not any(x in text for x in TITLE_EXCLUDES.get(k, [])) and any(_keyword_in(text, w) for w in words)]
+
+
+def title_row(doc_key: str, ex: dict) -> dict:
+    expected, title = TITLES[doc_key][0], ex.get("extracted_document_title")
+    if not norm_title(title):
+        return _row("title", expected, None, "MISSING", remark="No document title could be read.")
+    hits = title_slots(norm_title(f"{title} {ex.get('document_type_detected') or ''}"))
+    if doc_key in hits:
+        return _row("title", expected, title, "MATCH")
+    found = next((TITLES[k][0] for k in hits), None)
+    remark = f"Wrong document uploaded: expected {expected}, found {found}" if found else f"Wrong document uploaded: expected {expected}, the title reads '{title}'"
+    return _row("title", expected, title, "MISMATCH", remark=remark)
+
+
+def income_validity(ex: dict, today: date, flags: list[str]) -> dict:
+    """An income certificate covers one financial year (to 31 March): it must be valid today, by its end date or, failing that, its issue date."""
+    wanted, till, issued = "valid for the current year", parse_date(ex.get("valid_till_date")), parse_date(ex.get("issue_date"))
+    if ex.get("valid_till_date"):
+        if till is None or till < today:
+            flags.append("EXPIRED")
+            return _row("validity", wanted, ex["valid_till_date"], "MISMATCH", remark="EXPIRED: the certificate is no longer valid.")
+        return _row("validity", wanted, ex["valid_till_date"], "MATCH")
+    if issued:
+        year_end = date(issued.year + (issued.month > 3), 3, 31)
+        if year_end < today:
+            return _row("validity", wanted, ex["issue_date"], "MISMATCH", remark=f"Issued in the financial year that ended on {year_end:%d %b %Y}; not valid for the current year.")
+        return _row("validity", wanted, ex["issue_date"], "MATCH")
+    return _row("validity", wanted, None, "MISSING", remark="No issue or validity date could be read.")
+
+
 def parse_date(s: str | None) -> date | None:
     try:
         return date.fromisoformat((s or "").strip())
@@ -168,17 +242,28 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     rows: list[dict] = []
     flags: list[str] = []
 
+    rows.append(title_row(doc_key, ex))
     ex_name = ex.get("extracted_student_name")
-    status, score = name_match(student["name"], ex_name)
-    remark, by_father = None, None
-    if status != "MATCH" and doc_key in PARENT_ISSUED:
-        cand = _father_vs(name_tokens(student["father_name"]), name_tokens(ex_name), name_tokens(student["name"]))
-        # the father's name is a subset of the student's, so a clean father match beats a fuzzy student match
-        if cand[0] == "MATCH" or (status not in OK and cand[0] in OK):
-            (status, score), remark, by_father = cand, "Issued in the father's name.", cand
-    rows.append(_row("name", student["name"], ex_name, status, score, remark))
+    by_father = None
+    if doc_key == "income":
+        # The holder's name (in extracted_father_name or extracted_student_name) is checked against the father; the student's own name is not.
+        holders = [h for h in (ex.get("extracted_father_name"), ex_name) if name_tokens(h)]
+        best = max(((_father_vs(name_tokens(student["father_name"]), name_tokens(h), name_tokens(student["name"])), h) for h in holders),
+                   key=lambda c: (RANK[c[0][0]], c[0][1]), default=None)
+        fstatus, fscore = best[0] if best else ("MISSING", 0)
+        rows.append(_row("father", student["father_name"], best[1] if best else None, fstatus, fscore,
+                         "The name on the income certificate does not match the father's name." if fstatus == "MISMATCH" else None))
+    else:
+        status, score = name_match(student["name"], ex_name)
+        remark = None
+        if status != "MATCH" and doc_key in PARENT_ISSUED:
+            cand = _father_vs(name_tokens(student["father_name"]), name_tokens(ex_name), name_tokens(student["name"]))
+            # the father's name is a subset of the student's, so a clean father match beats a fuzzy student match
+            if cand[0] == "MATCH" or (status not in OK and cand[0] in OK):
+                (status, score), remark, by_father = cand, "Issued in the father's name.", cand
+        rows.append(_row("name", student["name"], ex_name, status, score, remark))
 
-    if doc_key in FATHER_CHECKED and (by_father or "father" in want or ex.get("extracted_father_name")):
+    if doc_key != "income" and doc_key in FATHER_CHECKED and (by_father or "father" in want or ex.get("extracted_father_name")):
         if by_father:
             fstatus, fscore = by_father
             shown = ex_name
@@ -226,8 +311,10 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     if ex.get("issue_date"):
         bad = issued is None or issued > today
         rows.append(_row("issue_date", None, ex["issue_date"], "MISMATCH" if bad else "MATCH", remark="Issue date is in the future." if bad else None))
+    if doc_key == "income":
+        rows.append(income_validity(ex, today, flags))
     valid = parse_date(ex.get("valid_till_date"))
-    if ex.get("valid_till_date"):
+    if ex.get("valid_till_date") and doc_key != "income":
         expired = valid is None or valid < today
         if expired:
             flags.append("EXPIRED")
@@ -243,7 +330,7 @@ def cross_check(docs: dict[str, dict], student: dict | None = None) -> dict[str,
         return {}
     out = {}
     for key, ex in docs.items():
-        if key == "ssc" or not name_tokens(ex.get("extracted_student_name")):
+        if key == "ssc" or key in SKIP_CROSS or not name_tokens(ex.get("extracted_student_name")):
             continue
         reasons = []
         issued_to_father = student and key in PARENT_ISSUED and name_match(student["father_name"], ex["extracted_student_name"])[0] in OK
@@ -268,11 +355,16 @@ def run_rules(student: dict, docs: dict[str, dict], today: date | None = None) -
             res["rows"].append({k: v for k, v in cross[key].items() if k != "flag"})
             if cross[key]["flag"]:
                 res["flags"].append(cross[key]["flag"])
-        res["ok"] = all(r["status"] in OK for r in res["rows"])
+        res["ok"] = not any(_blocks(r) for r in res["rows"])
         results[key] = res
     return results
 
 
+def _blocks(row: dict) -> bool:
+    """A row fails the document, except an unreadable title: with nothing to compare, the slot match cannot be judged."""
+    return row["status"] not in OK and not (row["field"] == "title" and row["status"] == "MISSING")
+
+
 def remarks(result: dict) -> str | None:
-    bad = [f"{r['label']}: {r['remark'] or r['status'].lower().replace('_', ' ')}" for r in result["rows"] if r["status"] not in OK]
+    bad = [f"{r['label']}: {r['remark'] or r['status'].lower().replace('_', ' ')}" for r in result["rows"] if _blocks(r)]
     return "; ".join(bad) or None

@@ -144,8 +144,8 @@ Every state-changing request must send the header `X-AV-CSRF: 1` (the web app do
    block "Verified (Pass)". PDF/JPG/PNG only; page 1 of a PDF is rendered
    with PyMuPDF, then OpenCV measures size and blur (Laplacian variance). Unreadable files are rejected; a very blurry or tiny scan is kept and flagged "The document is very blurry, Try manualy verifying" for the admin. The same page is the live status tracker.
 3. **Admin** (student page): preview each document, then
-   - **1. Extract Data via Groq AI** `POST /api/v1/admin/students/{id}/extract-ai[?upload_id=]` (`/extract-gemini` still works) reads the image into the fixed JSON fields;
-   - **2. Verify with RapidFuzz + Python Rules** `POST /api/v1/admin/students/{id}/verify-rules[?upload_id=]` makes no API calls and fills the
+   - **Extract data** (reads the image with Groq) `POST /api/v1/admin/students/{id}/extract-ai[?upload_id=]` (`/extract-gemini` still works) reads the image into the fixed JSON fields;
+   - **Verify** (RapidFuzz + Python rules) `POST /api/v1/admin/students/{id}/verify-rules[?upload_id=]` makes no API calls and fills the
      MATCH / FUZZY_MATCH / MISMATCH / MISSING matrix (name, father, board, HSC/CET/JEE marks, dates, and a cross-document identity check). The SSC marksheet checks only name and board (no father, DOB or marks); DOB is checked on the LC, and father on the other documents. Caste and validity certificates must state the full form of the category the admin registered (e.g. "Maratha - Socially and Educationally Backward Class" for SEBC); abbreviations alone do not verify.
 
 4. **Manual review** (each document card): **Approve** or **Reject** with a query for the student
