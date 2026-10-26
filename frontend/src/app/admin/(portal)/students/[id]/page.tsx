@@ -152,7 +152,8 @@ export default function StudentPage() {
                   [
                     ["Father's name", s.father_name],
                     ["Date of birth", fmtDate(s.dob)],
-                    ["Board", s.board],
+                    ["SSC board", s.ssc_board],
+                    ["HSC board", s.hsc_board],
                     ["Category", s.category],
                     ["Quotas", [s.defence_quota && "Defence", s.pwd_quota && "PWD"].filter(Boolean).join(", ") || "None"],
                     ["Email", s.email],

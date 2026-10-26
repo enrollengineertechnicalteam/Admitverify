@@ -9,13 +9,13 @@ from app import verify, vision
 from app.config import get_settings
 from app.documents import BLURRY_WARNING
 
-from .conftest import STUDENT, last_email, link_token, make_client
+from .conftest import STUDENT, last_email, link_token, make_client, sign_in
 
 BLURRY = "The document is very blurry, Try manualy verifying"
 SSC_SLOT = 2  # the checklist always starts mht_cet, jee, ssc
 TODAY = date(2026, 10, 25)
 FACTS = {
-    "name": "Rahul Suresh Patil", "father_name": "Suresh Patil", "dob": date(2008, 3, 14), "board": "Maharashtra State Board",
+    "name": "Rahul Suresh Patil", "father_name": "Suresh Patil", "dob": date(2008, 3, 14), "ssc_board": "Maharashtra State Board", "hsc_board": "Maharashtra State Board",
     "category": "OBC", "ssc_total_marks": 88.4, "hsc_total_marks": 82.5, "cet_marks": None, "jee_marks": None,
 }
 SSC = {
@@ -182,6 +182,7 @@ def keys_for(admin, **over):
     ("General", []), ("OPEN", []), ("EWS", ["ews"]),
     ("SC", ["caste", "caste_validity"]), ("ST", ["caste", "caste_validity"]),
     ("VJ", ["caste", "caste_validity", "ncl"]), ("NT", ["caste", "caste_validity", "ncl"]), ("VJNT", ["caste", "caste_validity", "ncl"]),
+    ("NT-B", ["caste", "caste_validity", "ncl"]), ("NT-C", ["caste", "caste_validity", "ncl"]), ("NT-D", ["caste", "caste_validity", "ncl"]),
     ("OBC", ["caste", "caste_validity", "ncl"]), ("SEBC", ["caste", "caste_validity", "ncl"]), ("SBC", ["caste", "caste_validity", "ncl"]),
 ])
 def test_checklist_follows_the_category_matrix(admin, category, extra):
@@ -688,3 +689,195 @@ def test_reseeding_an_older_database_adds_the_new_master_rows_and_keeps_admin_ed
     seed(db)
     assert db.execute(select(func.count()).select_from(CategoryRequirement)).scalar_one() == before  # running it again changes nothing
     db.close()
+
+
+# -- NT sub-categories, separate SSC / HSC boards, strict mobile, academic years, downloads --
+
+@pytest.mark.parametrize("registered,text", [
+    ("NT-B", "Nomadic Tribe - B"), ("NT-B", "Nomadic Tribes (B)"), ("NT-C", "NOMADIC TRIBE - C"), ("NT-D", "Nomadic Tribe"),
+    ("NT", "Nomadic Tribes"), ("VJ", "Vimukta Jati (A)"),
+])
+@pytest.mark.parametrize("key", ["caste", "caste_validity"])
+def test_nt_variants_match_the_nomadic_tribe_full_forms(key, registered, text):
+    assert category_status(registered, text, key) == "MATCH"
+
+
+@pytest.mark.parametrize("registered,text", [
+    ("NT-B", "NT-B"), ("NT-C", "NT-C"), ("NT-D", "NTD"), ("NT-B", "Scheduled Caste"), ("NT-C", "Other Backward Class"),
+])
+def test_nt_variants_reject_abbreviations_and_other_castes(registered, text):
+    assert category_status(registered, text) == "MISMATCH"
+
+
+def test_nt_failure_message_names_the_registered_variant():
+    row = category_row("NT-B", "NT-B")
+    assert row["status"] == "MISMATCH"
+    assert "Full form 'Nomadic Tribe - B' (for registered category NT-B)" in row["remark"]
+
+
+def test_nt_variants_can_be_registered_and_get_the_ncl_checklist(admin):
+    for i, cat in enumerate(("NT-B", "NT-C", "NT-D")):
+        r = admin.post("/api/v1/students", json={**STUDENT, "email": f"nt{i}@gmail.com", "mobile": f"91111111{i:02d}", "category": cat})
+        assert r.status_code == 201 and r.json()["category"] == cat
+
+
+def board_facts(**over):
+    return {**FACTS, "ssc_board": "CBSE", "hsc_board": "Maharashtra State Board", **over}
+
+
+def board_doc(board):
+    return doc(extracted_student_name="PATIL RAHUL SURESH", extracted_board_or_authority=board, extracted_marks_obtained=82.5)
+
+
+def test_ssc_and_hsc_are_checked_against_their_own_board():
+    facts = board_facts()
+    ssc = verify.run_rules(facts, {"ssc": board_doc("Central Board of Secondary Education, Delhi")}, TODAY)["ssc"]
+    hsc = verify.run_rules(facts, {"hsc": board_doc("Maharashtra State Board of Secondary and Higher Secondary Education")}, TODAY)["hsc"]
+    assert status_of(ssc, "board") == "MATCH" and status_of(hsc, "board") == "MATCH"
+    # the same two boards the other way round: each marksheet is held against its own registered board
+    assert status_of(verify.run_rules(facts, {"ssc": board_doc("Maharashtra State Board")}, TODAY)["ssc"], "board") == "MISMATCH"
+    assert status_of(verify.run_rules(facts, {"hsc": board_doc("CBSE")}, TODAY)["hsc"], "board") == "MISMATCH"
+
+
+@pytest.mark.parametrize("registered,text,expected", [
+    ("ICSE / CISCE", "Council for the Indian School Certificate Examinations", "MATCH"),
+    ("ICSE / ISC", "CISCE, New Delhi", "MATCH"),
+    ("IB / IGCSE", "Cambridge Assessment International Education (IGCSE)", "MATCH"),
+    ("IB", "International Baccalaureate", "MATCH"),
+    ("NIOS", "National Institute of Open Schooling", "MATCH"),
+    ("Other State Board", "Karnataka Secondary Education Examination Board", "MATCH"),
+    ("Other State Board", "CBSE", "MISMATCH"),
+    ("CBSE", "Karnataka Secondary Education Examination Board", "MISMATCH"),
+    ("NIOS", "CBSE", "MISMATCH"),
+])
+def test_board_options_are_recognised(registered, text, expected):
+    res = verify.run_rules(board_facts(ssc_board=registered), {"ssc": board_doc(text)}, TODAY)["ssc"]
+    assert status_of(res, "board") == expected
+
+
+def test_boards_are_registered_separately(admin):
+    r = admin.post("/api/v1/students", json={**STUDENT, "ssc_board": "ICSE / CISCE", "hsc_board": "Maharashtra State Board"})
+    assert r.status_code == 201 and (r.json()["ssc_board"], r.json()["hsc_board"]) == ("ICSE / CISCE", "Maharashtra State Board")
+    assert "board" not in r.json()
+    # each list has its own wording
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "b1@gmail.com", "mobile": "9100000001", "hsc_board": "ICSE / CISCE"}).status_code == 422
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "b2@gmail.com", "mobile": "9100000002", "ssc_board": "IB"}).status_code == 422
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "b3@gmail.com", "mobile": "9100000003", "hsc_board": "IB"}).status_code == 201
+    body = {k: v for k, v in STUDENT.items() if k != "hsc_board"}
+    assert admin.post("/api/v1/students", json={**body, "email": "b4@gmail.com", "mobile": "9100000004"}).status_code == 422
+
+
+@pytest.mark.parametrize("mobile", ["987654321", "98765432101", "98765abcde", "+919876543210", "98765 43210", "09876543210", "98765-43210"])
+def test_mobile_must_be_exactly_ten_digits(admin, mobile):
+    r = admin.post("/api/v1/students", json={**STUDENT, "mobile": mobile})
+    assert r.status_code == 422 and "mobile" in {e["loc"][-1] for e in r.json()["detail"]}
+
+
+def test_ten_digit_mobile_and_no_mobile_are_accepted(admin):
+    assert admin.post("/api/v1/students", json={**STUDENT, "mobile": "9123456789"}).status_code == 201
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "m1@gmail.com", "mobile": ""}).json()["mobile"] is None
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "m2@gmail.com", "mobile": None}).status_code == 201
+
+
+def counsellor_client(admin):
+    admin.post("/api/v1/users", json={"name": "Asha", "email": "asha@example.org", "password": "Counsel0rPass"})
+    c = make_client()
+    sign_in(c, "asha@example.org", "Counsel0rPass")
+    return c
+
+
+def test_super_admin_adds_and_deletes_academic_years(admin):
+    years = {y["label"]: y for y in admin.get("/api/v1/admission-years").json()}
+    assert years["2026-27"]["student_count"] == 0 and years["2026-27"]["is_active"]
+
+    r = admin.post("/api/v1/admission-years", json={"label": "2027-28"})
+    assert r.status_code == 201 and r.json()["label"] == "2027-28" and r.json()["is_active"] is False
+    assert [y["label"] for y in admin.get("/api/v1/admission-years").json()][:2] == ["2027-28", "2026-27"]
+    assert admin.post("/api/v1/admission-years", json={"label": "2027-28"}).status_code == 409
+    for bad in ("2027-29", "27-28", "2027/28", "abcd", "2027-2028", "1999-00", "2099-99"):
+        assert admin.post("/api/v1/admission-years", json={"label": bad}).status_code == 422, bad
+
+    new_id = r.json()["id"]
+    assert admin.delete(f"/api/v1/admission-years/{new_id}").status_code == 204
+    assert "2027-28" not in [y["label"] for y in admin.get("/api/v1/admission-years").json()]
+    assert admin.delete(f"/api/v1/admission-years/{new_id}").status_code == 404
+
+
+def test_a_year_with_students_or_the_current_year_cannot_be_deleted(admin):
+    new = admin.post("/api/v1/admission-years", json={"label": "2027-28"}).json()
+    s = admin.post("/api/v1/students", json={**STUDENT, "year_id": new["id"]}).json()
+    assert s["registration_id"] == "AV-2027-000001" and s["year_label"] == "2027-28"
+    blocked = admin.delete(f"/api/v1/admission-years/{new['id']}")
+    assert blocked.status_code == 409 and "1 student is registered in 2027-28" in blocked.json()["detail"]
+    assert next(y for y in admin.get("/api/v1/admission-years").json() if y["id"] == new["id"])["student_count"] == 1
+
+    current = next(y for y in admin.get("/api/v1/admission-years").json() if y["is_active"])
+    assert admin.delete(f"/api/v1/admission-years/{current['id']}").status_code == 409
+
+    # the dashboard filter follows the same years
+    assert admin.get("/api/v1/students", params={"year_id": new["id"]}).json()["total"] == 1
+    assert admin.get("/api/v1/students", params={"year_id": current["id"]}).json()["total"] == 0
+
+
+def test_a_year_that_has_configuration_cannot_be_deleted(admin):
+    from app.db import SessionLocal
+    from app.models import AdmissionYear, Rule
+
+    new = admin.post("/api/v1/admission-years", json={"label": "2028-29"}).json()
+    db = SessionLocal()
+    rule = db.query(Rule).first()
+    db.add(Rule(code="ZZ1", name="x", year_id=new["id"], logic_type=rule.logic_type, severity=rule.severity, message_template="x", version=1))
+    db.commit()
+    db.close()
+    r = admin.delete(f"/api/v1/admission-years/{new['id']}")
+    assert r.status_code == 409 and "rules configured" in r.json()["detail"]
+
+
+def test_academic_year_changes_are_super_admin_only(admin):
+    c = counsellor_client(admin)
+    assert [y["label"] for y in c.get("/api/v1/admission-years").json()] == ["2026-27"]  # everyone can read the list
+    assert c.post("/api/v1/admission-years", json={"label": "2027-28"}).status_code == 403
+    year = admin.post("/api/v1/admission-years", json={"label": "2027-28"}).json()
+    assert c.delete(f"/api/v1/admission-years/{year['id']}").status_code == 403
+    assert "2027-28" in [y["label"] for y in admin.get("/api/v1/admission-years").json()]
+    assert make_client().post("/api/v1/admission-years", json={"label": "2029-30"}).status_code == 401
+
+
+def test_single_document_download_has_a_clean_name(admin):
+    s, token, c, ids = upload_all(admin, ("ssc",))
+    raw = png_bytes(sharp_png())
+    ssc_id = upload(c, token, "ssc", raw).json()["id"]
+    r = admin.get(f"/api/v1/admin/students/{s['id']}/documents/{ssc_id}/download")
+    assert r.status_code == 200 and r.content == raw and r.headers["content-type"] == "image/png"
+    assert 'filename="Rahul_Suresh_Patil_SSC_Marksheet.png"' in r.headers["content-disposition"]
+    assert r.headers["content-disposition"].startswith("attachment")
+
+    pdf = pdf_bytes()
+    hsc_id = upload(c, token, "hsc", pdf, "marks.pdf", "application/pdf").json()["id"]
+    r = admin.get(f"/api/v1/admin/students/{s['id']}/documents/{hsc_id}/download")
+    assert r.content == pdf and "Rahul_Suresh_Patil_HSC_Marksheet.pdf" in r.headers["content-disposition"]
+    assert admin.get(f"/api/v1/admin/students/{s['id']}/documents/nope/download").status_code == 404
+    other = admin.post("/api/v1/students", json={**STUDENT, "email": "o@gmail.com", "mobile": "9200000001"}).json()
+    assert admin.get(f"/api/v1/admin/students/{other['id']}/documents/{ssc_id}/download").status_code == 404
+
+
+def test_download_all_documents_is_one_merged_pdf(admin):
+    s, token = portal_token(admin)
+    base = f"/api/v1/admin/students/{s['id']}/uploads/download-all-pdf"
+    assert admin.get(base).status_code == 404  # nothing uploaded yet
+
+    c = make_client()
+    upload(c, token, "lc", png_bytes(sharp_png()))  # uploaded first, but the bundle follows the checklist order
+    upload(c, token, "hsc", pdf_bytes(), "hsc.pdf", "application/pdf")
+    upload(c, token, "ssc", png_bytes(sharp_png()), "ssc.jpg", "image/jpeg")
+    r = admin.get(base)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert 'filename="Rahul_Suresh_Patil_AV-2026-000001_All_Documents.pdf"' in r.headers["content-disposition"]
+
+    merged = pymupdf.open(stream=r.content, filetype="pdf")
+    assert merged.page_count == 3  # one image page, the one-page PDF, one image page
+    assert [t[1] for t in merged.get_toc()] == ["SSC Marksheet", "HSC Marksheet", "Leaving Certificate"]
+    assert "SSC Marksheet - AV-2026-000001" in merged[0].get_text()
+    assert "HSC Marksheet - AV-2026-000001" in merged[1].get_text() and "line 3" in merged[1].get_text()  # original page kept
+    assert merged[0].rect.width == 595 and len(merged[0].get_images()) == 1  # image placed on an A4 page
+    assert admin.get("/api/v1/admin/students/nope/uploads/download-all-pdf").status_code == 404

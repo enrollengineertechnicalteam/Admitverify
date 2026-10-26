@@ -10,7 +10,8 @@ const FIELD_LABEL: Record<string, string> = {
   student_name_ssc: "Student name",
   father_name: "Father's name",
   dob: "Date of birth",
-  board: "Board",
+  ssc_board: "SSC board",
+  hsc_board: "HSC board",
   category: "Category",
   email: "Email",
   mobile: "Mobile",
@@ -131,7 +132,7 @@ export default function ImportPage() {
         >
           <p className="font-semibold">{file ? file.name : "Drop a CSV file here"}</p>
           <p className="mt-1 text-sm text-muted">
-            Download the template for the columns. Student name, father’s name, date of birth, board, category, Gmail address and SSC/HSC marks are required. Up to 1,000 rows.
+            Download the template for the columns. Student name, father’s name, date of birth, SSC and HSC board, category, Gmail address and SSC/HSC marks are required. Up to 1,000 rows.
           </p>
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="sr-only" id="csv" onChange={(e) => choose(e.target.files?.[0])} />
           <Button variant="secondary" className="mt-4" busy={busy && !preview} onClick={() => inputRef.current?.click()}>

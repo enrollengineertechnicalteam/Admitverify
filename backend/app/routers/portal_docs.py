@@ -44,7 +44,7 @@ def portal_student(token: str, request: Request, db: Session = Depends(get_db)) 
 def portal_view(s: Student, db: Session) -> PortalOut:
     ups = current_uploads(db, s.id)
     return PortalOut(
-        name=s.name, registration_id=s.registration_id, category=s.caste_category, board=s.board,
+        name=s.name, registration_id=s.registration_id, category=s.caste_category, ssc_board=s.ssc_board, hsc_board=s.hsc_board,
         overall_status=overall_status(s, ups), slots=slots_out(s, ups),
     )
 

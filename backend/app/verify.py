@@ -51,6 +51,10 @@ FULL_FORMS = {
     "SBC": ["Special Backward Category", "Special Backward Class"],
     "VJ": ["Vimukta Jati", "Denotified Tribe", "Nomadic Tribe"],
     "NT": ["Nomadic Tribe", "Nomadic Tribes"],
+    # The letter is optional on the certificate: plain "Nomadic Tribe(s)" is accepted for every NT variant.
+    "NT-B": ["Nomadic Tribe - B", "Nomadic Tribes - B", "Nomadic Tribe", "Nomadic Tribes"],
+    "NT-C": ["Nomadic Tribe - C", "Nomadic Tribes - C", "Nomadic Tribe", "Nomadic Tribes"],
+    "NT-D": ["Nomadic Tribe - D", "Nomadic Tribes - D", "Nomadic Tribe", "Nomadic Tribes"],
     "VJNT": ["Vimukta Jati", "Denotified Tribe", "Nomadic Tribe"],
     "SC": ["Scheduled Caste"],
     "ST": ["Scheduled Tribe"],
@@ -102,17 +106,34 @@ def father_match(registered: str | None, ex_father: str | None, ex_name: str | N
     return max((_father_vs(reg, [t], student) for t in (toks[1], toks[-1])), key=lambda r: (rank[r[0]], r[1]))
 
 
-def norm_board(s: str | None) -> str | None:
-    t = (s or "").lower()
+BOARD_NAMES = {
+    "MH": "Maharashtra State Board", "CBSE": "CBSE", "ICSE": "ICSE / CISCE / ISC", "IB": "IB / IGCSE", "NIOS": "NIOS", "OTHER": "Other State Board",
+}
+
+
+def registered_board_key(label: str | None) -> str | None:
+    """The board the admin picked (the SSC and HSC lists word ICSE and IB differently) as a comparable key."""
+    t = (label or "").lower()
     if not t.strip():
         return None
-    if "maharashtra" in t:
-        return "Maharashtra State Board"
-    if "cbse" in t or "central board of secondary" in t:
-        return "CBSE"
-    if re.search(r"icse|cisce|indian certificate of secondary|council for the indian school", t):
-        return "ICSE"
-    return "Other"
+    for key, pattern in (("MH", r"maharashtra"), ("CBSE", r"cbse"), ("ICSE", r"icse|cisce|isc"), ("IB", r"\bib\b|igcse"), ("NIOS", r"nios")):
+        if re.search(pattern, t):
+            return key
+    return "OTHER"
+
+
+def extracted_board_key(text: str | None) -> str | None:
+    t = (text or "").lower()
+    if not t.strip():
+        return None
+    for key, pattern in (
+        ("MH", r"maharashtra"), ("CBSE", r"cbse|central board of secondary"),
+        ("ICSE", r"icse|cisce|council for the indian school|indian certificate of secondary|indian school certificate"),
+        ("IB", r"international baccalaureate|igcse|cambridge|\bib\b"), ("NIOS", r"nios|national institute of open schooling"),
+    ):
+        if re.search(pattern, t):
+            return key
+    return "OTHER"
 
 
 def norm_text(s: str | None) -> str:
@@ -142,7 +163,7 @@ def _row(field: str, registered, extracted, status: str, score: int | None = Non
 
 
 def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
-    """student: name, father_name, dob (date), board, category, ssc/hsc/cet/jee marks."""
+    """student: name, father_name, dob (date), ssc_board, hsc_board, category, ssc/hsc/cet/jee marks."""
     want = REQUIRED[doc_key]
     rows: list[dict] = []
     flags: list[str] = []
@@ -171,10 +192,11 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
         status = "MISSING" if not ex.get("extracted_dob") else "MATCH" if got == student["dob"] else "MISMATCH"
         rows.append(_row("dob", student["dob"], ex.get("extracted_dob"), status))
 
-    if "board" in want:
-        got = norm_board(ex.get("extracted_board_or_authority"))
-        status = "MISSING" if got is None else "MATCH" if got == student["board"] else "MISMATCH"
-        rows.append(_row("board", student["board"], got or ex.get("extracted_board_or_authority"), status))
+    registered_board = student.get("ssc_board" if doc_key == "ssc" else "hsc_board")  # the two marksheets can come from different boards
+    if "board" in want and registered_board:
+        key, wanted = extracted_board_key(ex.get("extracted_board_or_authority")), registered_board_key(registered_board)
+        shown = ex.get("extracted_board_or_authority") if key == "OTHER" else BOARD_NAMES.get(key)
+        rows.append(_row("board", registered_board, shown, "MISSING" if key is None else "MATCH" if key == wanted else "MISMATCH"))
 
     if "category" in want and student["category"] in FULL_FORMS:
         raw, code = ex.get("extracted_caste_category"), student["category"]

@@ -60,7 +60,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   const nav = [
     { href: "/admin", label: "Students", match: (p: string) => p === "/admin" || p.startsWith("/admin/students") },
-    ...(user.role === "super_admin" ? [{ href: "/admin/users", label: "Team", match: (p: string) => p.startsWith("/admin/users") }] : []),
+    ...(user.role === "super_admin"
+      ? [
+          { href: "/admin/users", label: "Team", match: (p: string) => p.startsWith("/admin/users") },
+          { href: "/admin/power", label: "Super Admin Power", match: (p: string) => p.startsWith("/admin/power") },
+        ]
+      : []),
     { href: "/admin/account", label: "My account", match: (p: string) => p.startsWith("/admin/account") },
   ];
 

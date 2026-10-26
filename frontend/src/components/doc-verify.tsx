@@ -91,7 +91,17 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
     <section className="rounded-lg border border-rule bg-surface">
       <div className="flex flex-col gap-3 border-b border-rule px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="font-semibold">Documents</h2>
-        {docs && docs.length > 0 && <div className="flex flex-wrap gap-2">{stepButtons()}</div>}
+        {docs && docs.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {stepButtons()}
+            <a
+              href={`/api/v1/admin/students/${studentId}/uploads/download-all-pdf`}
+              className="inline-flex min-h-10 items-center justify-center rounded-md border border-rule-strong bg-surface px-4 text-sm font-semibold text-ink hover:border-ink"
+            >
+              Download All Documents (PDF)
+            </a>
+          </div>
+        )}
       </div>
       {slots && <PendingSummary slots={slots} />}
       {error && (
@@ -128,6 +138,12 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
                 <Button variant="ghost" className="min-h-8 px-3 text-xs" onClick={() => setPreview(d)}>
                   Preview
                 </Button>
+                <a
+                  href={`/api/v1/admin/students/${studentId}/documents/${d.id}/download`}
+                  className="inline-flex min-h-8 items-center justify-center rounded-md px-3 text-xs font-semibold text-ink hover:bg-ink-soft"
+                >
+                  Download
+                </a>
                 {stepButtons(d.id, true)}
               </div>
               <div className="space-y-2 border-t border-rule pt-3">

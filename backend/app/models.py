@@ -261,8 +261,9 @@ class Student(Base):
     mobile: Mapped[str | None] = mapped_column(String(10), unique=True)  # optional; 10-digit Indian mobile, no +91
     dob: Mapped[date] = mapped_column(Date)
     father_name: Mapped[str | None] = mapped_column(String(160))
-    board: Mapped[str | None] = mapped_column(String(32))  # Maharashtra State Board | CBSE | ICSE | Other
-    caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJ | NT | VJNT | OBC | SC | ST | EWS
+    ssc_board: Mapped[str | None] = mapped_column(String(32))  # board of the 10th marksheet
+    hsc_board: Mapped[str | None] = mapped_column(String(32))  # board of the 12th marksheet; the two can differ
+    caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJ | NT | NT-B | NT-C | NT-D | VJNT | OBC | SC | ST | EWS
     defence_quota: Mapped[bool] = mapped_column(Boolean, default=False)
     pwd_quota: Mapped[bool] = mapped_column(Boolean, default=False)
     ssc_total_marks: Mapped[float | None] = mapped_column(Float)

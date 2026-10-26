@@ -46,6 +46,9 @@ CATEGORIES = [
     ("SBC", "Special Backward Class (SBC)", True),
     ("SEBC", "Socially and Educationally Backward Class (SEBC)", True),
     ("NT", "Nomadic Tribe (NT)", True),
+    ("NT-B", "Nomadic Tribe B (NT-B / NT-1)", True),
+    ("NT-C", "Nomadic Tribe C (NT-C / NT-2)", True),
+    ("NT-D", "Nomadic Tribe D (NT-D / NT-3)", True),
     ("VJNT", "Vimukta Jati and Nomadic Tribes (VJNT)", True),
     ("EWS", "Economically Weaker Section (EWS)", False),
 ]
@@ -88,8 +91,8 @@ DOCUMENTS = [
     ("DEFENCE_CERT", "Defence quota certificate", True, [("Zilla Sainik Welfare / Ex-Serviceman certificate", True, "Often Marathi")]),
 ]
 
-ALL_RESERVED = ["OBC", "SC", "ST", "VJ", "NT", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
-NCL_CATEGORIES = ["OBC", "VJ", "NT", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
+ALL_RESERVED = ["OBC", "SC", "ST", "VJ", "NT", "NT-B", "NT-C", "NT-D", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
+NCL_CATEGORIES = ["OBC", "VJ", "NT", "NT-B", "NT-C", "NT-D", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
 
 # FR-2.4 — base set for every category, then category-specific additions
 BASE_REQUIREMENTS = [

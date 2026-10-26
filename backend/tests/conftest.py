@@ -85,6 +85,6 @@ def otp_code(email: dict) -> str:
 
 STUDENT = {
     "student_name_ssc": "Rahul Suresh Patil", "father_name": "Suresh Patil", "dob": "2008-03-14",
-    "board": "Maharashtra State Board", "category": "OBC", "email": "rahul@gmail.com", "mobile": "+91 98765 43210",
+    "ssc_board": "Maharashtra State Board", "hsc_board": "Maharashtra State Board", "category": "OBC", "email": "rahul@gmail.com", "mobile": "9876543210",
     "ssc_total_marks": 88.4, "hsc_total_marks": 82.5,
 }

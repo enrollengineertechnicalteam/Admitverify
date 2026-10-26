@@ -32,7 +32,8 @@ export interface Student {
   year_label: string;
   category: string | null;
   father_name: string | null;
-  board: string | null;
+  ssc_board: string | null;
+  hsc_board: string | null;
   defence_quota: boolean;
   pwd_quota: boolean;
   ssc_total_marks: number | null;
@@ -118,12 +119,15 @@ export interface Year {
   label: string;
   start_year: number;
   is_active: boolean;
+  student_count: number;
 }
 
-export const BOARDS = ["Maharashtra State Board", "CBSE", "ICSE", "Other"] as const;
-export const CATEGORIES = ["General", "SC", "ST", "VJ", "NT", "VJNT", "OBC", "SEBC", "SBC", "EWS"] as const;
+export const SSC_BOARDS = ["Maharashtra State Board", "CBSE", "ICSE / CISCE", "IB / IGCSE", "NIOS", "Other State Board"] as const;
+export const HSC_BOARDS = ["Maharashtra State Board", "CBSE", "ICSE / ISC", "IB", "NIOS", "Other State Board"] as const;
+export const CATEGORIES = ["General", "SC", "ST", "VJ", "NT", "NT-B", "NT-C", "NT-D", "OBC", "SEBC", "SBC", "EWS"] as const;
+const CATEGORY_LABELS: Record<string, string> = { General: "Open / General", VJ: "VJ / DT (A)", "NT-B": "NT-B (NT-1)", "NT-C": "NT-C (NT-2)", "NT-D": "NT-D (NT-3)" };
 /** "General" is the Open category of the admission matrix. */
-export const categoryLabel = (c: string) => (c === "General" ? "Open / General" : c);
+export const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 
 export type DocStatus = "uploaded" | "extracted" | "verified" | "mismatch" | "failed";
 export type MatrixStatus = "MATCH" | "FUZZY_MATCH" | "MISMATCH" | "MISSING";
@@ -168,7 +172,8 @@ export interface Portal {
   name: string;
   registration_id: string;
   category: string | null;
-  board: string | null;
+  ssc_board: string | null;
+  hsc_board: string | null;
   overall_status: string;
   slots: Slot[];
 }

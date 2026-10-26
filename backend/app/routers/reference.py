@@ -3,22 +3,61 @@
 Full CRUD for configuration screens arrives in Sprint 2; the tables are already in schema v1.
 """
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..audit import audit
 from ..db import get_db
 from ..deps import current_user, require_super_admin
-from ..models import AdmissionYear, AppUser, AuditLog, Category, DocumentType
-from ..schemas import AuditOut, CategoryOut, YearOut
+from ..models import AdmissionYear, AppUser, AuditLog, Category, CategoryRequirement, DocumentType, RegistrationCounter, Rule, Student
+from ..schemas import AuditOut, CategoryOut, YearIn, YearOut
 
 router = APIRouter(tags=["reference"])
 
 
+def _year_out(y: AdmissionYear, students: int) -> YearOut:
+    return YearOut(id=y.id, label=y.label, start_year=y.start_year, is_active=y.is_active, student_count=students)
+
+
 @router.get("/admission-years", response_model=list[YearOut])
 def admission_years(_: AppUser = Depends(current_user), db: Session = Depends(get_db)):
-    return db.execute(select(AdmissionYear).order_by(AdmissionYear.start_year.desc())).scalars().all()
+    counts = dict(db.execute(select(Student.year_id, func.count()).group_by(Student.year_id)).all())
+    years = db.execute(select(AdmissionYear).order_by(AdmissionYear.start_year.desc())).scalars().all()
+    return [_year_out(y, counts.get(y.id, 0)) for y in years]
+
+
+@router.post("/admission-years", response_model=YearOut, status_code=201)
+def add_admission_year(body: YearIn, request: Request, actor: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
+    start = int(body.label[:4])
+    if db.execute(select(AdmissionYear.id).where((AdmissionYear.label == body.label) | (AdmissionYear.start_year == start))).first():
+        raise HTTPException(409, f"{body.label} already exists.")
+    year = AdmissionYear(label=body.label, start_year=start, is_active=False)
+    db.add(year)
+    db.flush()
+    audit(db, request, action="year.added", actor_type="user", actor_id=actor.id, entity="admission_year", entity_id=str(year.id), detail={"label": year.label})
+    db.commit()
+    return _year_out(year, 0)
+
+
+@router.delete("/admission-years/{year_id}", status_code=204)
+def delete_admission_year(year_id: int, request: Request, actor: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
+    year = db.get(AdmissionYear, year_id)
+    if year is None:
+        raise HTTPException(404, "No such academic year.")
+    students = db.execute(select(func.count()).select_from(Student).where(Student.year_id == year.id)).scalar_one()
+    if students:
+        raise HTTPException(409, f"{students} student{'s are' if students != 1 else ' is'} registered in {year.label}, so it cannot be deleted.")
+    if year.is_active:
+        raise HTTPException(409, f"{year.label} is the current academic year, so it cannot be deleted.")
+    configured = sum(db.execute(select(func.count()).select_from(m).where(m.year_id == year.id)).scalar_one() for m in (CategoryRequirement, Rule))
+    if configured:
+        raise HTTPException(409, f"{year.label} has document requirements and rules configured, so it cannot be deleted.")
+    db.query(RegistrationCounter).filter(RegistrationCounter.start_year == year.start_year).delete()
+    db.delete(year)
+    audit(db, request, action="year.deleted", actor_type="user", actor_id=actor.id, entity="admission_year", entity_id=str(year_id), detail={"label": year.label})
+    db.commit()
 
 
 @router.get("/categories", response_model=list[CategoryOut])

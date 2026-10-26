@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
 import { Button, Field, Input, Notice, Select } from "./ui";
-import { ApiError, BOARDS, CATEGORIES, categoryLabel, type Student, type Year } from "@/lib/api";
+import { ApiError, CATEGORIES, HSC_BOARDS, SSC_BOARDS, categoryLabel, type Student, type Year } from "@/lib/api";
 
 export interface StudentFormValues {
   student_name_ssc: string;
   father_name: string;
   dob: string;
-  board: string;
+  ssc_board: string;
+  hsc_board: string;
   category: string;
   defence_quota: boolean;
   pwd_quota: boolean;
@@ -27,7 +28,8 @@ export const emptyStudent: StudentFormValues = {
   student_name_ssc: "",
   father_name: "",
   dob: "",
-  board: "",
+  ssc_board: "",
+  hsc_board: "",
   category: "",
   defence_quota: false,
   pwd_quota: false,
@@ -47,7 +49,8 @@ export function valuesFromStudent(s: Student): StudentFormValues {
     student_name_ssc: s.name,
     father_name: s.father_name ?? "",
     dob: s.dob,
-    board: s.board ?? "",
+    ssc_board: s.ssc_board ?? "",
+    hsc_board: s.hsc_board ?? "",
     category: s.category ?? "",
     defence_quota: s.defence_quota,
     pwd_quota: s.pwd_quota,
@@ -69,11 +72,11 @@ function clientCheck(v: StudentFormValues): Record<string, string> {
   if (v.student_name_ssc.trim().length < 2) e.student_name_ssc = "Enter the name exactly as on the SSC marksheet.";
   if (v.father_name.trim().length < 2) e.father_name = "Enter the father’s name.";
   if (!v.dob) e.dob = "Enter the date of birth.";
-  if (!v.board) e.board = "Pick the board.";
+  if (!v.ssc_board) e.ssc_board = "Pick the board of the SSC (10th) marksheet.";
+  if (!v.hsc_board) e.hsc_board = "Pick the board of the HSC (12th) marksheet.";
   if (!v.category) e.category = "Pick the category.";
   if (!/^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(v.email.trim())) e.email = "Enter a valid @gmail.com address.";
-  const digits = v.mobile.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
-  if (v.mobile.trim() && !/^[6-9]\d{9}$/.test(digits)) e.mobile = "Enter a 10-digit mobile number starting with 6, 7, 8 or 9.";
+  if (v.mobile && !/^[0-9]{10}$/.test(v.mobile)) e.mobile = "Mobile number must be exactly 10 digits (numbers only).";
   if (!isNumber(v.ssc_total_marks)) e.ssc_total_marks = "Enter the SSC marks or percentage.";
   if (!isNumber(v.hsc_total_marks)) e.hsc_total_marks = "Enter the HSC marks or percentage.";
   if (v.cet_marks.trim() && !isNumber(v.cet_marks)) e.cet_marks = "Enter a number.";
@@ -113,7 +116,8 @@ export function StudentForm({
 
   const clear = (k: string) => errors[k] && setErrors(({ [k]: _, ...rest }) => rest);
   const set = (k: keyof StudentFormValues) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setV((cur) => ({ ...cur, [k]: e.target.value }));
+    const value = k === "mobile" ? e.target.value.replace(/\D/g, "").slice(0, 10) : e.target.value; // digits only, at most 10
+    setV((cur) => ({ ...cur, [k]: value }));
     clear(k);
   };
   const toggle = (k: "defence_quota" | "pwd_quota") => (e: React.ChangeEvent<HTMLInputElement>) => setV((cur) => ({ ...cur, [k]: e.target.checked }));
@@ -144,13 +148,16 @@ export function StudentForm({
   }
 
   const maxDob = new Date(new Date().getFullYear() - 13, 11, 31).toISOString().slice(0, 10);
-  const text = (id: keyof StudentFormValues, label: string, extra: { hint?: string; type?: string; placeholder?: string; inputMode?: "decimal" | "tel" } = {}) => (
+  const text = (id: keyof StudentFormValues, label: string, extra: { hint?: string; type?: string; placeholder?: string; inputMode?: "decimal" | "numeric" | "tel"; maxLength?: number; minLength?: number; pattern?: string } = {}) => (
     <Field label={label} htmlFor={id} error={errors[id]} hint={extra.hint}>
       <Input
         id={id}
         type={extra.type ?? "text"}
         inputMode={extra.inputMode}
         placeholder={extra.placeholder}
+        maxLength={extra.maxLength}
+        minLength={extra.minLength}
+        pattern={extra.pattern}
         autoComplete="off"
         value={v[id] as string}
         onChange={set(id)}
@@ -170,18 +177,28 @@ export function StudentForm({
         </Field>
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Board" htmlFor="board" error={errors.board}>
-          <Select id="board" value={v.board} onChange={set("board")} invalid={!!errors.board}>
+        <Field label="SSC (10th) Board" htmlFor="ssc_board" error={errors.ssc_board}>
+          <Select id="ssc_board" value={v.ssc_board} onChange={set("ssc_board")} invalid={!!errors.ssc_board}>
             <option value="">Select board</option>
-            {BOARDS.map((b) => (
+            {SSC_BOARDS.map((b) => (
               <option key={b}>{b}</option>
             ))}
           </Select>
         </Field>
+        <Field label="HSC (12th) Board" htmlFor="hsc_board" error={errors.hsc_board}>
+          <Select id="hsc_board" value={v.hsc_board} onChange={set("hsc_board")} invalid={!!errors.hsc_board}>
+            <option value="">Select board</option>
+            {HSC_BOARDS.map((b) => (
+              <option key={b}>{b}</option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <div>
         <Field label="Category" htmlFor="category" error={errors.category} hint="Decides which certificates are requested: caste and validity for reserved categories, non-creamy layer for OBC/SEBC/SBC/VJ/NT, EWS certificate for EWS.">
           <Select id="category" value={v.category} onChange={set("category")} invalid={!!errors.category}>
             <option value="">Select category</option>
-            {CATEGORIES.map((c) => (
+            {(v.category === "VJNT" ? [...CATEGORIES, "VJNT"] : CATEGORIES).map((c) => (
               <option key={c} value={c}>
                 {categoryLabel(c)}
               </option>
@@ -201,7 +218,7 @@ export function StudentForm({
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
         {text("email", "Email (Gmail)", { type: "email", placeholder: "name@gmail.com", hint: "The upload link is emailed here." })}
-        {text("mobile", "Mobile (optional)", { type: "tel", inputMode: "tel", placeholder: "98765 43210" })}
+        {text("mobile", "Mobile (optional)", { type: "tel", inputMode: "numeric", placeholder: "9876543210", maxLength: 10, minLength: 10, pattern: "^[0-9]{10}$", hint: "Exactly 10 digits, numbers only." })}
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
         {text("ssc_total_marks", "SSC total marks / percentage", { inputMode: "decimal" })}
@@ -252,7 +269,8 @@ export function toPayload(v: StudentFormValues) {
     student_name_ssc: v.student_name_ssc,
     father_name: v.father_name,
     dob: v.dob,
-    board: v.board,
+    ssc_board: v.ssc_board,
+    hsc_board: v.hsc_board,
     category: v.category,
     defence_quota: v.defence_quota,
     pwd_quota: v.pwd_quota,

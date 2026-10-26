@@ -8,18 +8,14 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from .models import EmailKind, EmailStatus, Role, StudentStatus
 
-MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
+MOBILE_RE = re.compile(r"^\d{10}$")
 
 
-def normalise_mobile(value: str) -> str:
-    digits = re.sub(r"\D", "", value or "")
-    if len(digits) == 12 and digits.startswith("91"):
-        digits = digits[2:]
-    elif len(digits) == 11 and digits.startswith("0"):
-        digits = digits[1:]
-    if not MOBILE_RE.match(digits):
-        raise ValueError("Enter a 10-digit Indian mobile number starting with 6, 7, 8 or 9.")
-    return digits
+def check_mobile(value: str) -> str:
+    """Exactly ten digits, nothing else: no +91, spaces or leading 0."""
+    if not MOBILE_RE.fullmatch(value):
+        raise ValueError("Enter exactly 10 digits, numbers only.")
+    return value
 
 
 def normalise_name(value: str) -> str:
@@ -98,8 +94,9 @@ class StudentIn(BaseModel):
     student_name_ssc: str
     father_name: str
     dob: date
-    board: Literal["Maharashtra State Board", "CBSE", "ICSE", "Other"]
-    category: Literal["General", "SEBC", "SBC", "VJ", "NT", "VJNT", "OBC", "SC", "ST", "EWS"]
+    ssc_board: Literal["Maharashtra State Board", "CBSE", "ICSE / CISCE", "IB / IGCSE", "NIOS", "Other State Board"]
+    hsc_board: Literal["Maharashtra State Board", "CBSE", "ICSE / ISC", "IB", "NIOS", "Other State Board"]
+    category: Literal["General", "SEBC", "SBC", "VJ", "NT", "NT-B", "NT-C", "NT-D", "VJNT", "OBC", "SC", "ST", "EWS"]
     defence_quota: bool = False
     pwd_quota: bool = False
     email: str
@@ -124,7 +121,7 @@ class StudentIn(BaseModel):
     @field_validator("mobile")
     @classmethod
     def _mobile(cls, v: str | None) -> str | None:
-        return normalise_mobile(v) if v and v.strip() else None
+        return check_mobile(v.strip()) if v and v.strip() else None
 
     @field_validator("dob")
     @classmethod
@@ -150,7 +147,8 @@ class StudentOut(BaseModel):
     year_label: str
     category: str | None
     father_name: str | None = None
-    board: str | None = None
+    ssc_board: str | None = None
+    hsc_board: str | None = None
     defence_quota: bool = False
     pwd_quota: bool = False
     ssc_total_marks: float | None = None
@@ -266,6 +264,20 @@ class YearOut(ORM):
     label: str
     start_year: int
     is_active: bool
+    student_count: int = 0
+
+
+class YearIn(BaseModel):
+    label: str
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str) -> str:
+        v = v.strip()
+        m = re.fullmatch(r"(\d{4})-(\d{2})", v)
+        if not m or int(m.group(2)) != (int(m.group(1)) + 1) % 100 or int(m.group(1)) < 2000:
+            raise ValueError("Use the form 2027-28: a start year, then the last two digits of the next year.")
+        return v
 
 
 class CategoryOut(ORM):
@@ -320,7 +332,8 @@ class PortalOut(BaseModel):
     name: str
     registration_id: str
     category: str | None
-    board: str | None
+    ssc_board: str | None
+    hsc_board: str | None
     overall_status: str
     slots: list[SlotOut]
 

@@ -57,7 +57,7 @@ Read every Marathi field accurately, then return ENGLISH values:
 - आईचे नाव / Mother's name -> extracted_mother_name
 - जात व पोटजात / Caste and sub-caste -> extracted_caste_category, as the full English category name
   (इतर मागास वर्ग -> Other Backward Class, अनुसूचित जाती -> Scheduled Caste, अनुसूचित जमाती -> Scheduled Tribe,
-  विमुक्त जाती -> Vimukta Jati, भटक्या जमाती -> Nomadic Tribe, खुला -> General)
+  विमुक्त जाती -> Vimukta Jati, भटक्या जमाती -> Nomadic Tribe (add - B, - C or - D if a letter is printed), खुला -> General)
 - जन्मदिनांक / Date of birth (read both the figures and the words) -> extracted_dob as YYYY-MM-DD
 - शाळा सोडल्याचा दिनांक / Date of leaving school -> issue_date as YYYY-MM-DD
 Transliterate names into standard English capital letters, e.g. "पाटील सार्थक महेश" -> "PATIL SARTHAK MAHESH".
@@ -66,7 +66,7 @@ Convert Marathi digits (०१२३४५६७८९) to 0-9. Never leave Deva
 CASTE_PROMPT = """This document is a caste or caste validity certificate. Read the whole certificate (header, title and body sentences such as
 "belongs to the ... caste, which is recognised as Socially and Educationally Backward Class"). It names the sub-caste (for example Maratha, Kunbi, Mali)
 and also the constitutional category in full: Socially and Educationally Backward Class, Other Backward Class, Special Backward Category,
-Scheduled Caste, Scheduled Tribe, Vimukta Jati / Nomadic Tribes or Economically Weaker Section.
+Scheduled Caste, Scheduled Tribe, Vimukta Jati / Denotified Tribe, Nomadic Tribe (with the letter B, C or D if printed, e.g. "Nomadic Tribe - B") or Economically Weaker Section.
 extracted_caste_category must contain that full-form category exactly as the certificate states it; when the sub-caste is also printed,
 combine them, e.g. "Maratha - Socially and Educationally Backward Class". Translate Marathi or Hindi wording into the English full form.
 If the certificate prints only a short form such as SEBC or OBC with no full form, return that short form unchanged. Never return the sub-caste alone."""

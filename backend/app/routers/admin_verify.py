@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -10,7 +11,7 @@ from .. import verify, vision
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..documents import current_uploads, docs_out, image_mime, image_path, overall_status, slots_out, sync_student_status
+from ..documents import current_uploads, docs_out, download_name, file_path, image_mime, image_path, merged_pdf, overall_status, safe_name, slots_out, sync_student_status
 from ..models import AppUser, Student, Upload
 from ..schemas import DocOut, ReviewIn, SlotOut
 from ..security import invite_token_for
@@ -61,6 +62,26 @@ def document_file(student_id: str, upload_id: str, actor: AppUser = Depends(curr
     return FileResponse(image_path(up), media_type=image_mime(up), headers={"Content-Disposition": "inline"})
 
 
+@router.get("/documents/{upload_id}/download")
+def document_download(student_id: str, upload_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    """The original file as uploaded, named {Student_Name}_{Document_Type}.ext."""
+    s = _load(db, student_id, actor)
+    up = db.get(Upload, upload_id)
+    if not up or up.student_id != s.id or not file_path(up).exists():
+        raise HTTPException(404, "No such document.")
+    return FileResponse(file_path(up), media_type=up.content_type, filename=download_name(s, up))
+
+
+@router.get("/uploads/download-all-pdf")
+def download_all_pdf(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    s = _load(db, student_id, actor)
+    data = merged_pdf(s, current_uploads(db, s.id))
+    if data is None:
+        raise HTTPException(404, "There are no documents to download yet.")
+    name = f"{safe_name(s.name)}_{safe_name(s.registration_id)}_All_Documents.pdf"
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.post("/extract-ai", response_model=list[DocOut])
 @router.post("/extract-gemini", response_model=list[DocOut], include_in_schema=False)  # old name, kept so existing callers keep working
 def extract_ai(student_id: str, request: Request, upload_id: str | None = None, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
@@ -91,7 +112,7 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
     # The cross-document check needs every extracted document, but only the requested ones are updated.
     results = verify.run_rules(
         {
-            "name": s.name, "father_name": s.father_name, "dob": s.dob, "board": s.board, "category": s.caste_category,
+            "name": s.name, "father_name": s.father_name, "dob": s.dob, "ssc_board": s.ssc_board, "hsc_board": s.hsc_board, "category": s.caste_category,
             "ssc_total_marks": s.ssc_total_marks, "hsc_total_marks": s.hsc_total_marks, "cet_marks": s.cet_marks, "jee_marks": s.jee_marks,
         },
         docs,

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pymupdf
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,7 +35,7 @@ LABELS = {
 }
 
 # The Maharashtra after-12th document matrix: which category needs which certificate.
-CASTE_CATEGORIES = {"SC", "ST", "VJ", "NT", "VJNT", "OBC", "SEBC", "SBC"}
+CASTE_CATEGORIES = {"SC", "ST", "VJ", "NT", "NT-B", "NT-C", "NT-D", "VJNT", "OBC", "SEBC", "SBC"}
 NCL_CATEGORIES = CASTE_CATEGORIES - {"SC", "ST"}
 
 
@@ -126,3 +129,38 @@ def sync_student_status(s: Student, uploads: list[Upload]) -> None:
         set_status(s, StudentStatus.needs_reupload)
     elif s.status == StudentStatus.needs_reupload:
         set_status(s, StudentStatus.uploading)
+
+
+def safe_name(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9-]+", "_", text).strip("_") or "document"
+
+
+def download_name(s: Student, up: Upload) -> str:
+    """{Student_Name}_{Document_Type}.{original extension}"""
+    return f"{safe_name(s.name)}_{safe_name(LABELS.get(up.doc_key, up.doc_key))}{Path(up.file_key).suffix}"
+
+
+def merged_pdf(s: Student, uploads: list[Upload]) -> bytes | None:
+    """Every current upload in checklist order as one PDF: PDFs are appended page by page, images become A4 pages.
+    Each document starts with a small title line and a bookmark. None when nothing could be added."""
+    order = {k: i for i, (k, _, _) in enumerate(checklist(s))}
+    out = pymupdf.open()
+    toc = []
+    for u in sorted(uploads, key=lambda u: order.get(u.doc_key, 99)):
+        label, start = LABELS.get(u.doc_key, u.doc_key), out.page_count
+        try:
+            if u.content_type == "application/pdf":
+                with pymupdf.open(file_path(u)) as src:
+                    out.insert_pdf(src)
+            else:
+                out.new_page(width=595, height=842).insert_image(pymupdf.Rect(28, 40, 567, 814), filename=str(file_path(u)))
+        except Exception:  # noqa: BLE001 — an unreadable stored file is left out rather than failing the whole bundle
+            while out.page_count > start:
+                out.delete_page(-1)
+            continue
+        out[start].insert_text((24, 18), f"{label} - {s.registration_id}", fontsize=9, color=(0.35, 0.35, 0.35))
+        toc.append([1, label, start + 1])
+    if not toc:
+        return None
+    out.set_toc(toc)
+    return out.tobytes()

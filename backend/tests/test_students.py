@@ -9,7 +9,7 @@ def test_register_issues_id_and_emails_invite(admin):
     s = r.json()
     assert re.fullmatch(r"AV-2026-\d{6}", s["registration_id"])
     assert s["registration_id"] == "AV-2026-000001"
-    assert s["mobile"] == "9876543210"  # +91 and spaces stripped
+    assert s["mobile"] == "9876543210"
     assert s["status"] == "invited" and s["invite_state"] == "active"
     mail = last_email("rahul@gmail.com")
     assert "AV-2026-000001" in mail["text"] and "/portal/" in mail["text"]
@@ -25,7 +25,7 @@ def test_register_issues_id_and_emails_invite(admin):
 
 def test_duplicate_email_and_mobile(admin):
     admin.post("/api/v1/students", json=STUDENT)
-    r = admin.post("/api/v1/students", json={**STUDENT, "email": "RAHUL@gmail.com", "mobile": "09876543210"})
+    r = admin.post("/api/v1/students", json={**STUDENT, "email": "RAHUL@gmail.com", "mobile": "9876543210"})
     assert r.status_code == 409
     assert set(r.json()["detail"]) == {"email", "mobile"}
 
@@ -78,12 +78,12 @@ def test_edit_details_checks_duplicates(admin):
     assert r.status_code == 200 and r.json()["email"] == "fixed@gmail.com"
 
 
-HEAD = "student_name_ssc,father_name,dob,board,category,defence_quota,pwd_quota,email,mobile,ssc_total_marks,hsc_total_marks"
+HEAD = "student_name_ssc,father_name,dob,ssc_board,hsc_board,category,defence_quota,pwd_quota,email,mobile,ssc_total_marks,hsc_total_marks"
 
 
 def _row(name, email, mobile, dob, **o):
     v = {"board": "CBSE", "category": "General", "dq": "no", "pwd": "no", "ssc": "80", "hsc": "75", **o}
-    return f"{name},Ramesh Rao,{dob},{v['board']},{v['category']},{v['dq']},{v['pwd']},{email},{mobile},{v['ssc']},{v['hsc']}\n"
+    return f"{name},Ramesh Rao,{dob},{v['board']},{v['board']},{v['category']},{v['dq']},{v['pwd']},{email},{mobile},{v['ssc']},{v['hsc']}\n"
 
 
 def test_bulk_dry_run_reports_row_errors_then_commits(admin):
@@ -135,4 +135,4 @@ def test_registration_requires_gmail_and_allows_no_mobile(admin):
     assert admin.post("/api/v1/students", json={**STUDENT, "email": "x@gmail.com.evil.com"}).status_code == 422
     r = admin.post("/api/v1/students", json={**STUDENT, "mobile": None})
     assert r.status_code == 201 and r.json()["mobile"] is None and r.json()["category"] == "OBC"
-    assert r.json()["board"] == "Maharashtra State Board" and r.json()["ssc_total_marks"] == 88.4
+    assert r.json()["ssc_board"] == "Maharashtra State Board" and r.json()["ssc_total_marks"] == 88.4

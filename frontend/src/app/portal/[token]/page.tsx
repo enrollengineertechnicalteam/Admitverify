@@ -74,7 +74,7 @@ export default function PortalPage() {
           <h1 className="text-2xl font-bold tracking-tight">{data.name}</h1>
           <p className="mt-0.5 text-[15px] text-muted tabular">{data.registration_id}</p>
           <p className="mt-0.5 text-sm text-muted">
-            Category: <span className="font-semibold text-text">{data.category ?? "—"}</span> · Board: <span className="font-semibold text-text">{data.board ?? "—"}</span>
+            Category: <span className="font-semibold text-text">{data.category ?? "—"}</span> · SSC board: <span className="font-semibold text-text">{data.ssc_board ?? "—"}</span> · HSC board: <span className="font-semibold text-text">{data.hsc_board ?? "—"}</span>
           </p>
         </div>
         <span className={cx("stamp self-start text-base", overallTone(data.overall_status))}>{data.overall_status}</span>

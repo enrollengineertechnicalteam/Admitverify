@@ -7,7 +7,7 @@ import { useAdmin } from "@/components/admin-shell";
 import { CopyLinkButton } from "@/components/copy-link";
 import { Pipeline } from "@/components/pipeline";
 import { ButtonLink, cx, Input, InviteNote, Notice, PageHeader, Select, Spinner, StatusBadge } from "@/components/ui";
-import { ApiError, STATUS_LABEL, type StudentPage, type StudentStatus } from "@/lib/api";
+import { ApiError, STATUS_LABEL, type StudentPage, type StudentStatus, type Year } from "@/lib/api";
 import { fmtDate, fmtMobile, relative } from "@/lib/format";
 
 const POLL_MS = 5000;
@@ -23,11 +23,13 @@ function Dashboard() {
   const counsellor = params.get("counsellor") ?? "";
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
+  const year = params.get("year") ?? "";
   const page = Number(params.get("page") ?? 1);
 
   const [data, setData] = useState<StudentPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [counsellors, setCounsellors] = useState<{ id: string; name: string }[]>([]);
+  const [years, setYears] = useState<Year[]>([]);
   const [search, setSearch] = useState(q);
   const [lastFetch, setLastFetch] = useState<Date | null>(null);
   const [now, setNow] = useState(new Date());
@@ -54,8 +56,9 @@ function Dashboard() {
     if (counsellor) p.set("counsellor_id", counsellor);
     if (from) p.set("created_from", from);
     if (to) p.set("created_to", to);
+    if (year) p.set("year_id", year);
     return p.toString();
-  }, [status, q, counsellor, from, to, page]);
+  }, [status, q, counsellor, from, to, year, page]);
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +95,11 @@ function Dashboard() {
     if (user.role === "super_admin") call<{ id: string; name: string }[]>("/users/counsellors").then(setCounsellors).catch(() => undefined);
   }, [call, user.role]);
 
+  // The years come from the Super Admin Power page, so a year added or deleted there shows up here on the next load.
+  useEffect(() => {
+    call<Year[]>("/admission-years").then(setYears).catch(() => undefined);
+  }, [call]);
+
   // Debounced search box → URL
   useEffect(() => {
     const t = setTimeout(() => {
@@ -101,13 +109,13 @@ function Dashboard() {
   }, [search, q, setParams]);
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
-  const filtered = !!(q || counsellor || from || to);
+  const filtered = !!(q || counsellor || from || to || year);
 
   return (
     <>
       <PageHeader
         title="Students"
-        description={user.role === "super_admin" ? "Everyone registered for the 2026-27 admission round." : "Students assigned to you."}
+        description={user.role === "super_admin" ? "Everyone registered, across admission years." : "Students assigned to you."}
         actions={
           <>
             <ButtonLink href="/admin/students/import" variant="secondary">
@@ -147,6 +155,19 @@ function Dashboard() {
               </Select>
             </div>
           )}
+          <div className="col-span-2 sm:w-36">
+            <label htmlFor="year" className="mb-1 block text-xs font-semibold text-muted">
+              Admission year
+            </label>
+            <Select id="year" value={year} onChange={(e) => setParams({ year: e.target.value || null })}>
+              <option value="">All years</option>
+              {years.map((y) => (
+                <option key={y.id} value={y.id}>
+                  {y.label}
+                </option>
+              ))}
+            </Select>
+          </div>
           <div>
             <label htmlFor="from" className="mb-1 block text-xs font-semibold text-muted">
               Registered from
@@ -169,7 +190,7 @@ function Dashboard() {
               {data.total} {data.total === 1 ? "student" : "students"}
               {status && <> · {STATUS_LABEL[status]}</>}
               {filtered && (
-                <button className="ml-2 font-semibold text-ink hover:underline" onClick={() => { setSearch(""); setParams({ q: null, counsellor: null, from: null, to: null }); }}>
+                <button className="ml-2 font-semibold text-ink hover:underline" onClick={() => { setSearch(""); setParams({ q: null, counsellor: null, from: null, to: null, year: null }); }}>
                   Clear filters
                 </button>
               )}

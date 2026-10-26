@@ -154,6 +154,14 @@ Every state-changing request must send the header `X-AV-CSRF: 1` (the web app do
    needs a non-empty reason, which the student sees as "Admin Query: ..." on `/portal/<token>`. Re-uploading starts the document as
    pending again. Any rejected document shows the student as "Action Required / Query Raised" and as "needs re-upload" on the dashboard.
 
+5. **Registration details.** The SSC and HSC boards are registered separately (each marksheet is checked against its own board); the CSV
+   import takes `ssc_board` and `hsc_board` columns. Mobile is optional but must be exactly 10 digits. Categories include VJ, NT, NT-B,
+   NT-C and NT-D (all need Caste, Validity and Non-Creamy Layer certificates).
+6. **Super Admin Power** (`/admin/power`, super admins only): add or delete academic years such as `2027-28`. The registration form and the
+   dashboard's year filter read them from the database. A year with students, the current year, or one with configured rules cannot be deleted.
+7. **Downloads.** Each document card has **Download** (the original file, named `{Student}_{Document}.ext`), and the Documents panel has
+   **Download All Documents (PDF)**: every upload merged in checklist order into one PDF with bookmarks (PDFs appended, images as A4 pages).
+
 Settings (environment variables or a `.env` next to `docker-compose.yml`):
 
 | Variable | Default | Purpose |

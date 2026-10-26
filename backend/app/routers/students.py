@@ -115,7 +115,7 @@ def _load(db: Session, student_id: str, actor: AppUser) -> Student:
 def _fields(d: StudentIn) -> dict:
     """Registration form -> Student columns (the SSC-marksheet name is stored as `name`)."""
     return dict(
-        name=d.student_name_ssc, father_name=d.father_name, dob=d.dob, board=d.board, caste_category=d.category,
+        name=d.student_name_ssc, father_name=d.father_name, dob=d.dob, ssc_board=d.ssc_board, hsc_board=d.hsc_board, caste_category=d.category,
         defence_quota=d.defence_quota, pwd_quota=d.pwd_quota, email=d.email, mobile=d.mobile,
         ssc_total_marks=d.ssc_total_marks, hsc_total_marks=d.hsc_total_marks, cet_marks=d.cet_marks, jee_marks=d.jee_marks,
     )
@@ -142,6 +142,7 @@ def _create(db: Session, data: StudentIn, year: AdmissionYear, counsellor: AppUs
 def list_students(
     status_: StudentStatus | None = Query(None, alias="status"),
     category: str | None = None,
+    year_id: int | None = None,
     counsellor_id: str | None = None,
     q: str | None = Query(None, max_length=100),
     created_from: date | None = None,
@@ -158,6 +159,8 @@ def list_students(
         scope.append(Student.counsellor_id == counsellor_id)
     if category:
         scope.append(Student.caste_category == category)
+    if year_id:
+        scope.append(Student.year_id == year_id)
     if q:
         term = q.strip()
         digits = re.sub(r"\D", "", term)
@@ -227,10 +230,10 @@ def register_student(
 # ───────────────────────── bulk CSV (FR-1.2) ─────────────────────────
 
 CSV_COLUMNS = [
-    "student_name_ssc", "father_name", "dob", "board", "category", "defence_quota", "pwd_quota", "email", "mobile",
+    "student_name_ssc", "father_name", "dob", "ssc_board", "hsc_board", "category", "defence_quota", "pwd_quota", "email", "mobile",
     "ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks", "counsellor_email", "admission_year",
 ]
-REQUIRED_COLUMNS = {"student_name_ssc", "father_name", "dob", "board", "category", "email", "ssc_total_marks", "hsc_total_marks"}
+REQUIRED_COLUMNS = {"student_name_ssc", "father_name", "dob", "ssc_board", "hsc_board", "category", "email", "ssc_total_marks", "hsc_total_marks"}
 HEADER_ALIASES = {
     "name": "student_name_ssc", "full_name": "student_name_ssc", "student_name": "student_name_ssc",
     "date_of_birth": "dob", "email_id": "email", "e-mail": "email", "mobile_number": "mobile", "phone": "mobile",
@@ -254,7 +257,7 @@ def _parse_date(value: str) -> date:
 @router.get("/bulk/template", response_class=PlainTextResponse)
 def bulk_template(_: AppUser = Depends(current_user)):
     sample = (",".join(CSV_COLUMNS) + "\n"
-              "Rahul Suresh Patil,Suresh Patil,14-03-2008,Maharashtra State Board,General,no,no,rahul.patil@gmail.com,9876543210,88.4,82.5,,,,2026-27\n")
+              "Rahul Suresh Patil,Suresh Patil,14-03-2008,Maharashtra State Board,Maharashtra State Board,General,no,no,rahul.patil@gmail.com,9876543210,88.4,82.5,,,,2026-27\n")
     return PlainTextResponse(sample, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="students-template.csv"'})
 
 
