@@ -46,6 +46,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      # Optional: send through a Google Apps Script web app (docs/gmail-webhook.gs). When the URL is set it is used instead of SMTP.
+      GMAIL_WEBHOOK_URL: ${GMAIL_WEBHOOK_URL:-}
+      GMAIL_WEBHOOK_SECRET: ${GMAIL_WEBHOOK_SECRET:-}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       # Student documents and AI extraction (Button 1 needs a Groq key from https://console.groq.com/keys).
       AV_UPLOAD_DIR: /app/uploads

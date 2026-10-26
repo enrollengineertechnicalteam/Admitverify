@@ -1,6 +1,8 @@
 """Outbound email: invite links and OTPs.
 
 Backends:
+  webhook  — GMAIL_WEBHOOK_URL: a Google Apps Script web app that sends the mail from your Gmail account
+             (JSON in, JSON out; see docs/gmail-webhook.gs). Used whenever the URL is set.
   smtp     — Gmail (SMTP_USER + a 16-character app password; STARTTLS on 587, SSL on 465) in production,
              or the local Mailpit catcher when SMTP_USER is empty
   console  — prints to the log and keeps the last 50 messages in memory for the dev outbox
@@ -19,6 +21,8 @@ from datetime import datetime, timezone
 from email.message import EmailMessage as MimeMessage
 from email.utils import make_msgid
 from html import escape
+
+import httpx
 
 from .audit import audit
 from .config import get_settings
@@ -42,6 +46,27 @@ def smtp_plan(s) -> dict:
     }
 
 
+def _deliver_webhook(s, to: str, subject: str, text: str, html: str) -> None:
+    """POST the message as JSON to the Apps Script web app and require a clear success reply, so a login page or an
+    error never counts as sent. The secret is sent in the body (Apps Script cannot read headers) and never put in an error."""
+    resp = httpx.post(
+        s.gmail_webhook_url,
+        json={"secret": s.gmail_webhook_secret, "to": to, "subject": subject, "text": text, "html": html, "from_name": "EnrollEngineer"},
+        timeout=30,
+        follow_redirects=True,  # Apps Script answers a POST with a redirect to the page holding the result
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Mail webhook answered {resp.status_code}: {resp.text[:150]}")
+    try:
+        data = resp.json()
+    except ValueError:
+        if resp.text.strip().lower() in ("ok", "sent", "success", "true"):
+            return
+        raise RuntimeError("Mail webhook did not answer with JSON. Deploy the Apps Script web app with access set to 'Anyone'.") from None
+    if isinstance(data, dict) and (data.get("ok") is False or data.get("error")):
+        raise RuntimeError(f"Mail webhook refused the message: {str(data.get('error') or data)[:150]}")
+
+
 def _deliver(to: str, subject: str, text: str, html: str) -> None:
     s = get_settings()
     if s.email_backend == "console":
@@ -50,6 +75,8 @@ def _deliver(to: str, subject: str, text: str, html: str) -> None:
         )
         log.info("EMAIL (console) to=%s subject=%s\n%s", to, subject, text)
         return
+    if s.gmail_webhook_url:
+        return _deliver_webhook(s, to, subject, text, html)
 
     plan = smtp_plan(s)
     msg = MimeMessage()

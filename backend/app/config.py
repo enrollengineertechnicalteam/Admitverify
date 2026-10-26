@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     smtp_port: int = Field(0, validation_alias=AliasChoices("SMTP_PORT", "AV_SMTP_PORT"))
     smtp_username: str = Field("", validation_alias=AliasChoices("SMTP_USER", "AV_SMTP_USERNAME"))
     smtp_password: str = Field("", validation_alias=AliasChoices("SMTP_PASSWORD", "AV_SMTP_PASSWORD"))
+    # Send through a Google Apps Script web app instead of SMTP (see docs/gmail-webhook.gs). When the URL is set it wins over SMTP.
+    gmail_webhook_url: str = Field("", validation_alias=AliasChoices("GMAIL_WEBHOOK_URL", "AV_GMAIL_WEBHOOK_URL"))
+    gmail_webhook_secret: str = Field("", validation_alias=AliasChoices("GMAIL_WEBHOOK_SECRET", "AV_GMAIL_WEBHOOK_SECRET"))
     smtp_use_tls: bool = Field(True, validation_alias=AliasChoices("SMTP_USE_TLS", "AV_SMTP_USE_TLS"))  # STARTTLS when logging in on a port other than 465
     email_from: str = Field("", validation_alias=AliasChoices("SMTP_FROM_EMAIL", "AV_EMAIL_FROM"))  # empty: "EnrollEngineer <SMTP_USER>"
     org_name: str = "AdmitVerify"

@@ -169,6 +169,7 @@ Settings (environment variables or a `.env` next to `docker-compose.yml`):
 | `GROQ_API_KEY` | empty | Required for button 1 (returns 503 without it); create one at https://console.groq.com/keys |
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | Any Groq vision model that supports JSON mode |
 | `DIRECT_PORTAL_ACCESS` | `true` | `false` makes the student confirm the emailed 6-digit code (`/s/<token>`) before `/portal` works |
+| `GMAIL_WEBHOOK_URL` + `GMAIL_WEBHOOK_SECRET` | empty | Send mail through a Google Apps Script web app instead of SMTP (script in `docs/gmail-webhook.gs`). Used whenever the URL is set. The app POSTs JSON `{secret, to, subject, text, html, from_name}` and needs `{"ok": true}` back; anything else is recorded as a failed email |
 | `SMTP_USER` + `SMTP_PASSWORD` | empty (Mailpit) | Your Gmail address and a 16-character Google App Password. Set both and mail goes through Gmail (`smtp.gmail.com`, STARTTLS on 587); leave `SMTP_USER` empty and it goes to Mailpit (`mailpit:1025`) |
 | `SMTP_PORT` `SMTP_HOST` `SMTP_USE_TLS` `SMTP_FROM_EMAIL` | `0`, empty, `true`, empty | Optional. Port `465` uses SSL; the From address defaults to `EnrollEngineer <SMTP_USER>` |
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | The address in the emailed `/portal/<token>` link (`FRONTEND_URL` also works) |
