@@ -1,5 +1,5 @@
 import { cx } from "./ui";
-import type { Doc, DocStatus, MatrixRow, MatrixStatus } from "@/lib/api";
+import type { Doc, DocStatus, MatrixRow, MatrixStatus, Slot } from "@/lib/api";
 
 export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
   uploaded: "Uploaded",
@@ -56,6 +56,45 @@ export function Matrix({ rows }: { rows: MatrixRow[] }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** What the student still has to upload, from their category and quotas (admin view). */
+export function PendingSummary({ slots }: { slots: Slot[] }) {
+  const required = slots.filter((s) => s.required);
+  const missingRequired = required.filter((s) => !s.upload);
+  const missingOptional = slots.filter((s) => !s.required && !s.upload);
+  return (
+    <div className="border-b border-rule px-5 py-3 text-sm" aria-label="Pending documents">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold">Pending / Awaiting Upload</span>
+        <span className="text-muted">
+          {required.length - missingRequired.length} of {required.length} required uploaded
+        </span>
+      </div>
+      {missingRequired.length === 0 ? (
+        <p className="mt-1.5 font-semibold text-stamp">All required documents are uploaded.</p>
+      ) : (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-muted">Required:</span>
+          {missingRequired.map((s) => (
+            <span key={s.key} className="rounded border border-seal/30 bg-seal-soft px-2 py-0.5 text-xs font-semibold text-seal">
+              {s.label}
+            </span>
+          ))}
+        </div>
+      )}
+      {missingOptional.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-muted">Optional:</span>
+          {missingOptional.map((s) => (
+            <span key={s.key} className="rounded border border-rule-strong px-2 py-0.5 text-xs font-semibold text-muted">
+              {s.label}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -631,3 +631,60 @@ def test_every_new_document_has_an_extraction_prompt():
         for needle in needles:
             assert needle in prompt, (key, needle)
     assert "extracted_annual_income" in vision.ExtractedDoc.model_fields
+
+
+# -- admin pending checklist and re-seeding an existing database --
+
+def test_admin_checklist_shows_what_is_still_pending(admin):
+    s, token = portal_token(admin)  # an OBC student
+    url = f"/api/v1/admin/students/{s['id']}/checklist"
+    slots = admin.get(url).json()
+    assert [x["key"] for x in slots] == ["mht_cet", "jee", "ssc", "hsc", "lc", "caste", "caste_validity", "ncl", "income", "domicile", "gap"]
+    assert all(x["upload"] is None for x in slots)
+    assert {x["key"] for x in slots if not x["required"]} == {"jee", "gap"}
+
+    c = make_client()
+    upload(c, token, "ssc", png_bytes(sharp_png()))
+    upload(c, token, "gap", png_bytes(sharp_png()))
+    after = {x["key"]: x for x in admin.get(url).json()}
+    assert after["ssc"]["upload"]["filename"] == "doc.png" and after["gap"]["upload"]["required"] is False and after["hsc"]["upload"] is None
+    assert [k for k, x in after.items() if x["required"] and not x["upload"]] == ["mht_cet", "hsc", "lc", "caste", "caste_validity", "ncl", "income", "domicile"]
+    assert [k for k, x in after.items() if not x["required"] and not x["upload"]] == ["jee"]
+    assert [x["key"] for x in c.get(f"/api/v1/portal/{token}").json()["slots"]] == list(after)  # the same list the student sees
+    assert admin.get("/api/v1/admin/students/no-such-student/checklist").status_code == 404
+
+
+def test_reseeding_an_older_database_adds_the_new_master_rows_and_keeps_admin_edits():
+    from sqlalchemy import delete, func, select
+
+    from app.db import SessionLocal
+    from app.models import Category, CategoryRequirement, DocumentType, DocumentVariant, ExtractionField
+    from app.seed import seed
+
+    db = SessionLocal()
+    # what a dev database from before the matrix looks like: no NT, VJNT or defence rows, and an admin-renamed OBC
+    new_cats = list(db.execute(select(Category.id).where(Category.code.in_(["NT", "VJNT"]))).scalars())
+    defence = db.execute(select(DocumentType.id).where(DocumentType.code == "DEFENCE_CERT")).scalar_one()
+    variants = list(db.execute(select(DocumentVariant.id).where(DocumentVariant.document_type_id == defence)).scalars())
+    db.execute(delete(CategoryRequirement).where(CategoryRequirement.category_id.in_(new_cats) | (CategoryRequirement.document_type_id == defence)))
+    db.execute(delete(ExtractionField).where(ExtractionField.variant_id.in_(variants)))
+    db.execute(delete(DocumentVariant).where(DocumentVariant.document_type_id == defence))
+    db.execute(delete(DocumentType).where(DocumentType.id == defence))
+    db.execute(delete(Category).where(Category.id.in_(new_cats)))
+    db.execute(select(Category).where(Category.code == "OBC")).scalar_one().name = "OBC (renamed by an admin)"
+    db.commit()
+    assert not db.execute(select(Category).where(Category.code.in_(["NT", "VJNT"]))).scalars().all()
+
+    seed(db)
+    assert {"NT", "VJNT"} <= set(db.execute(select(Category.code)).scalars())
+    assert "DEFENCE_CERT" in set(db.execute(select(DocumentType.code)).scalars())
+    nt = db.execute(select(Category.id).where(Category.code == "NT")).scalar_one()
+    needs = set(db.execute(select(DocumentType.code).join(CategoryRequirement, CategoryRequirement.document_type_id == DocumentType.id)
+                           .where(CategoryRequirement.category_id == nt)).scalars())
+    assert {"CASTE_CERT", "CASTE_VALIDITY", "NCL", "INCOME_CERT", "DEFENCE_CERT"} <= needs
+    assert db.execute(select(Category.name).where(Category.code == "OBC")).scalar_one() == "OBC (renamed by an admin)"  # not overwritten
+
+    before = db.execute(select(func.count()).select_from(CategoryRequirement)).scalar_one()
+    seed(db)
+    assert db.execute(select(func.count()).select_from(CategoryRequirement)).scalar_one() == before  # running it again changes nothing
+    db.close()

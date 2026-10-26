@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
-import { DocBadge, Flags, Matrix, OptionalTag, QualityWarning, ReviewBadge } from "./doc-ui";
+import { DocBadge, Flags, Matrix, OptionalTag, PendingSummary, QualityWarning, ReviewBadge } from "./doc-ui";
 import { Button, Notice, Spinner } from "./ui";
-import { ApiError, type Doc } from "@/lib/api";
+import { ApiError, type Doc, type Slot } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 
 type Step = "extract-ai" | "verify-rules";
@@ -17,6 +17,7 @@ const STEP_LABEL: Record<Step, string> = {
 export function DocVerify({ studentId, onChange }: { studentId: string; onChange?: () => void }) {
   const { call } = useAdmin();
   const [docs, setDocs] = useState<Doc[] | null>(null);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // "<step>:<uploadId|all>"
   const [preview, setPreview] = useState<Doc | null>(null);
@@ -24,7 +25,10 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const load = useCallback(() => call<Doc[]>(`/admin/students/${studentId}/documents`).then(setDocs).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load documents.")), [call, studentId]);
+  const load = useCallback(() => Promise.all([call<Doc[]>(`/admin/students/${studentId}/documents`), call<Slot[]>(`/admin/students/${studentId}/checklist`)]).then(([d, s]) => {
+    setDocs(d);
+    setSlots(s);
+  }).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load documents.")), [call, studentId]);
 
   useEffect(() => {
     load();
@@ -89,6 +93,7 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
         <h2 className="font-semibold">Documents</h2>
         {docs && docs.length > 0 && <div className="flex flex-wrap gap-2">{stepButtons()}</div>}
       </div>
+      {slots && <PendingSummary slots={slots} />}
       {error && (
         <div className="px-5 pt-4">
           <Notice>{error}</Notice>

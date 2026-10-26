@@ -17,11 +17,11 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_student
-from ..documents import checklist, current_uploads, doc_out, overall_status, sync_student_status
+from ..documents import checklist, current_uploads, doc_out, overall_status, slots_out, sync_student_status
 from ..models import InviteToken, Student, StudentStatus, Upload
 from ..precheck import ALLOWED, QualityError, analyse
 from ..ratelimit import client_ip, limiter
-from ..schemas import PortalOut, SlotOut, UploadOut
+from ..schemas import PortalOut, UploadOut
 from ..security import sha256
 from ..services import now, set_status
 
@@ -43,11 +43,9 @@ def portal_student(token: str, request: Request, db: Session = Depends(get_db)) 
 
 def portal_view(s: Student, db: Session) -> PortalOut:
     ups = current_uploads(db, s.id)
-    by_key = {u.doc_key: u for u in ups}
     return PortalOut(
         name=s.name, registration_id=s.registration_id, category=s.caste_category, board=s.board,
-        overall_status=overall_status(s, ups),
-        slots=[SlotOut(key=k, label=label, required=req, upload=doc_out(by_key[k], req) if k in by_key else None) for k, label, req in checklist(s)],
+        overall_status=overall_status(s, ups), slots=slots_out(s, ups),
     )
 
 

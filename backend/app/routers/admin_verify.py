@@ -10,9 +10,9 @@ from .. import verify, vision
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..documents import current_uploads, docs_out, image_mime, image_path, overall_status, sync_student_status
+from ..documents import current_uploads, docs_out, image_mime, image_path, overall_status, slots_out, sync_student_status
 from ..models import AppUser, Student, Upload
-from ..schemas import DocOut, ReviewIn
+from ..schemas import DocOut, ReviewIn, SlotOut
 from ..security import invite_token_for
 from ..services import invite_state, latest_invite, now, portal_link
 from .students import _load
@@ -33,6 +33,13 @@ def _targets(db: Session, s: Student, upload_id: str | None) -> list[Upload]:
 def documents(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
     return docs_out(s, current_uploads(db, s.id))
+
+
+@router.get("/checklist", response_model=list[SlotOut])
+def checklist_status(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    """What this student's category and quotas require, and which of it is uploaded yet."""
+    s = _load(db, student_id, actor)
+    return slots_out(s, current_uploads(db, s.id))
 
 
 @router.get("/upload-link")

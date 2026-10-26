@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import Student, StudentStatus, Upload
-from .schemas import DocOut
+from .schemas import DocOut, SlotOut
 from .services import set_status
 
 BLURRY_WARNING = "The document is very blurry, Try manualy verifying"
@@ -95,6 +95,12 @@ def effective_state(u: Upload) -> str:
 def docs_out(s: Student, uploads: list[Upload]) -> list[DocOut]:
     required = {k for k, _, r in checklist(s) if r}
     return [doc_out(u, u.doc_key in required) for u in uploads]
+
+
+def slots_out(s: Student, uploads: list[Upload]) -> list[SlotOut]:
+    """Every document this student has to (or may) upload, with the current upload if there is one."""
+    by_key = {u.doc_key: u for u in uploads}
+    return [SlotOut(key=k, label=label, required=req, upload=doc_out(by_key[k], req) if k in by_key else None) for k, label, req in checklist(s)]
 
 
 def overall_status(s: Student, uploads: list[Upload]) -> str:

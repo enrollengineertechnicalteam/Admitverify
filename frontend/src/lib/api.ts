@@ -157,13 +157,20 @@ export interface Doc {
   flags: string[];
 }
 
+export interface Slot {
+  key: string;
+  label: string;
+  required: boolean;
+  upload: Doc | null;
+}
+
 export interface Portal {
   name: string;
   registration_id: string;
   category: string | null;
   board: string | null;
   overall_status: string;
-  slots: { key: string; label: string; required: boolean; upload: Doc | null }[];
+  slots: Slot[];
 }
 
 export interface Me {
