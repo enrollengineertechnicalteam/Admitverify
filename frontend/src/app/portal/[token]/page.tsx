@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { DocStateBadge, Flags, Matrix, QualityWarning, QueryAlert } from "@/components/doc-ui";
+import { DocStateBadge, Flags, Matrix, OptionalTag, QualityWarning, QueryAlert } from "@/components/doc-ui";
 import { StudentFrame } from "@/components/student-frame";
 import { cx, Notice, Spinner } from "@/components/ui";
 import { api, ApiError, type Portal } from "@/lib/api";
@@ -64,7 +64,8 @@ export default function PortalPage() {
       </StudentFrame>
     );
 
-  const done = data.slots.filter((s) => s.upload).length;
+  const mandatory = data.slots.filter((s) => s.required);
+  const done = mandatory.filter((s) => s.upload).length;
 
   return (
     <StudentFrame wide>
@@ -80,22 +81,25 @@ export default function PortalPage() {
       </div>
 
       <p className="mt-6 text-sm text-muted">
-        {done} of {data.slots.length} documents uploaded. Upload a clear PDF, JPG or PNG of each one. This page updates by itself as your documents are checked.
+        {done} of {mandatory.length} required documents uploaded. Upload a clear PDF, JPG or PNG of each one; documents marked Optional are only needed if they apply to you. This page updates by itself as your documents are checked.
       </p>
       {error && <div className="mt-3"><Notice tone="warning">{error}</Notice></div>}
 
       <ul className="mt-4 space-y-4">
-        {data.slots.map(({ key, label, upload: u }) => {
+        {data.slots.map(({ key, label, required, upload: u }) => {
           const msg = slotMsg[key];
           return (
             <li key={key} className="rounded-lg border border-rule bg-surface p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="font-semibold">{label}</h2>
+                  <h2 className="font-semibold">
+                    {label}
+                    <OptionalTag doc={{ required }} />
+                  </h2>
                   {u && <QualityWarning doc={u} />}
                   <p className="text-xs text-muted">{u ? u.filename : "Not uploaded yet"}</p>
                 </div>
-                {u ? <DocStateBadge doc={u} /> : <span className="rounded border border-rule px-2 py-0.5 text-xs font-semibold text-muted">Required</span>}
+                {u ? <DocStateBadge doc={u} /> : <span className="rounded border border-rule px-2 py-0.5 text-xs font-semibold text-muted">{required ? "Required" : "Optional"}</span>}
               </div>
               {u && <QueryAlert doc={u} />}
               {u && <div className="mt-2"><Flags doc={u} /></div>}

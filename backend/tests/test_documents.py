@@ -12,6 +12,7 @@ from app.documents import BLURRY_WARNING
 from .conftest import STUDENT, last_email, link_token, make_client
 
 BLURRY = "The document is very blurry, Try manualy verifying"
+SSC_SLOT = 2  # the checklist always starts mht_cet, jee, ssc
 TODAY = date(2026, 10, 25)
 FACTS = {
     "name": "Rahul Suresh Patil", "father_name": "Suresh Patil", "dob": date(2008, 3, 14), "board": "Maharashtra State Board",
@@ -164,15 +165,50 @@ def upload(c, token, key, data, name="doc.png", ctype="image/png"):
     return c.post(f"/api/v1/portal/{token}/upload/{key}", files={"file": (name, data, ctype)})
 
 
-def test_checklist_follows_registration(admin):
-    _, token = portal_token(admin)  # OBC, no quotas, no CET/JEE
-    p = make_client().get(f"/api/v1/portal/{token}").json()
-    assert [s["key"] for s in p["slots"]] == ["ssc", "hsc", "lc", "caste", "caste_validity"]
-    assert p["overall_status"] == "Awaiting uploads" and p["category"] == "OBC"
+BASE = ["mht_cet", "jee", "ssc", "hsc", "lc"]
+TAIL = ["income", "domicile", "gap"]
+_n = [0]
 
-    admin.post("/api/v1/students", json={**STUDENT, "email": "g@gmail.com", "mobile": None, "category": "General", "defence_quota": True, "pwd_quota": True, "cet_marks": 150})
-    p2 = make_client().get(f"/api/v1/portal/{link_token(last_email('g@gmail.com'))}").json()
-    assert [s["key"] for s in p2["slots"]] == ["ssc", "hsc", "lc", "cet_jee", "defence", "pwd"]
+
+def keys_for(admin, **over):
+    _n[0] += 1
+    body = {**STUDENT, "email": f"cl{_n[0]}@gmail.com", "mobile": f"90000{_n[0]:05d}", **over}
+    assert admin.post("/api/v1/students", json=body).status_code == 201
+    portal = make_client().get(f"/api/v1/portal/{link_token(last_email(body['email']))}").json()
+    return [(x["key"], x["required"]) for x in portal["slots"]]
+
+
+@pytest.mark.parametrize("category,extra", [
+    ("General", []), ("OPEN", []), ("EWS", ["ews"]),
+    ("SC", ["caste", "caste_validity"]), ("ST", ["caste", "caste_validity"]),
+    ("VJ", ["caste", "caste_validity", "ncl"]), ("NT", ["caste", "caste_validity", "ncl"]), ("VJNT", ["caste", "caste_validity", "ncl"]),
+    ("OBC", ["caste", "caste_validity", "ncl"]), ("SEBC", ["caste", "caste_validity", "ncl"]), ("SBC", ["caste", "caste_validity", "ncl"]),
+])
+def test_checklist_follows_the_category_matrix(admin, category, extra):
+    keys = [k for k, _ in keys_for(admin, category=category)]
+    assert sorted(keys) == sorted(BASE + extra + TAIL)  # everything else (caste, validity, NCL, EWS) is hidden
+
+
+def test_quotas_add_their_certificates(admin):
+    assert [k for k, _ in keys_for(admin, category="General")][-1] == "gap"
+    both = [k for k, _ in keys_for(admin, category="General", defence_quota=True, pwd_quota=True)]
+    assert both[-2:] == ["defence", "pwd"]
+    assert "defence" in [k for k, _ in keys_for(admin, defence_quota=True)] and "pwd" not in [k for k, _ in keys_for(admin, defence_quota=True)]
+    assert "defence" not in [k for k, _ in keys_for(admin, pwd_quota=True)]
+
+
+def test_optional_documents_are_labelled_and_jee_follows_registered_marks(admin):
+    required = dict(keys_for(admin, category="OBC"))
+    assert required["gap"] is False and required["jee"] is False  # no JEE marks registered
+    assert all(v for k, v in required.items() if k not in ("gap", "jee"))
+    assert dict(keys_for(admin, jee_marks=91.2))["jee"] is True
+    assert dict(keys_for(admin, cet_marks=95))["jee"] is False and dict(keys_for(admin, cet_marks=95))["mht_cet"] is True
+
+
+def test_open_is_stored_as_general(admin):
+    r = admin.post("/api/v1/students", json={**STUDENT, "category": "OPEN"})
+    assert r.status_code == 201 and r.json()["category"] == "General"
+    assert admin.post("/api/v1/students", json={**STUDENT, "email": "z@gmail.com", "category": "Brahmin"}).status_code == 422
 
 
 def test_portal_open_marks_link_opened_and_flag_can_require_code(admin):
@@ -205,7 +241,7 @@ def test_upload_rejects_bad_files_and_accepts_png_and_pdf(admin):
     again = upload(c, token, "ssc", pdf_bytes(), "ssc.pdf", "application/pdf")  # replaces the PNG
     assert again.status_code == 200
     slots = c.get(f"/api/v1/portal/{token}").json()["slots"]
-    assert slots[0]["upload"]["filename"] == "ssc.pdf" and c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Uploaded"
+    assert slots[SSC_SLOT]["upload"]["filename"] == "ssc.pdf" and c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Uploaded"
 
 
 def test_copy_link_matches_emailed_link(admin):
@@ -257,7 +293,7 @@ def test_extract_then_verify_end_to_end(admin, monkeypatch):
 
     p = c.get(f"/api/v1/portal/{token}").json()
     assert p["overall_status"] == "Mismatch Found"
-    assert p["slots"][0]["upload"]["matrix"][0]["status"] in ("MATCH", "FUZZY_MATCH")
+    assert p["slots"][SSC_SLOT]["upload"]["matrix"][0]["status"] in ("MATCH", "FUZZY_MATCH")
     assert admin.get(f"{base}/documents/{ids['ssc']}/file").headers["content-type"] == "image/png"
 
 
@@ -356,13 +392,13 @@ def test_unreadable_extraction_flags_the_document(admin, monkeypatch):
     s, token = portal_token(admin)
     c = make_client()
     upload(c, token, "ssc", png_bytes(sharp_png()))
-    assert c.get(f"/api/v1/portal/{token}").json()["slots"][0]["upload"]["quality_warning"] is None
+    assert c.get(f"/api/v1/portal/{token}").json()["slots"][SSC_SLOT]["upload"]["quality_warning"] is None
 
     monkeypatch.setattr(vision, "extract", lambda image, mime, doc_key=None: vision.ExtractedDoc(document_type_detected="unknown"))
     admin.post(f"/api/v1/admin/students/{s['id']}/extract-ai")
     doc = admin.get(f"/api/v1/admin/students/{s['id']}/documents").json()[0]
     assert doc["quality_warning"] == BLURRY == BLURRY_WARNING
-    assert c.get(f"/api/v1/portal/{token}").json()["slots"][0]["upload"]["quality_warning"] == BLURRY
+    assert c.get(f"/api/v1/portal/{token}").json()["slots"][SSC_SLOT]["upload"]["quality_warning"] == BLURRY
 
 
 def test_looks_unreadable_rule():
@@ -399,7 +435,7 @@ def test_father_taken_from_student_name_tokens_is_an_exact_match():
 
 # -- manual admin review --
 
-ALL_KEYS = ("ssc", "hsc", "lc", "caste", "caste_validity")  # the checklist of an OBC student
+ALL_KEYS = ("mht_cet", "ssc", "hsc", "lc", "caste", "caste_validity", "ncl", "income", "domicile")  # every mandatory document of an OBC student
 
 
 def upload_all(admin, keys=("ssc",)):
@@ -427,8 +463,8 @@ def test_reject_needs_a_reason_and_the_student_sees_it(admin):
     assert doc["rejection_reason"] == "Cut off at the bottom, please re-upload a clear scan"
 
     portal = c.get(f"/api/v1/portal/{token}").json()
-    assert portal["slots"][0]["upload"]["rejection_reason"] == doc["rejection_reason"]
-    assert portal["slots"][0]["upload"]["admin_review_status"] == "REJECTED"
+    assert portal["slots"][SSC_SLOT]["upload"]["rejection_reason"] == doc["rejection_reason"]
+    assert portal["slots"][SSC_SLOT]["upload"]["admin_review_status"] == "REJECTED"
     assert portal["overall_status"] == "Action Required / Query Raised"
     detail = admin.get(f"/api/v1/students/{s['id']}").json()
     assert detail["student"]["status"] == "needs_reupload"
@@ -469,9 +505,129 @@ def test_reupload_of_a_rejected_document_starts_pending_again(admin):
     new = upload(c, token, "ssc", png_bytes(sharp_png())).json()
     assert new["id"] != ids["ssc"] and new["admin_review_status"] == "PENDING" and new["rejection_reason"] is None
     portal = c.get(f"/api/v1/portal/{token}").json()
-    assert portal["slots"][0]["upload"]["admin_review_status"] == "PENDING" and portal["overall_status"] == "Uploaded"
+    assert portal["slots"][SSC_SLOT]["upload"]["admin_review_status"] == "PENDING" and portal["overall_status"] == "Uploaded"
     assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "uploading"
 
     # the replaced file can no longer be reviewed, nor can an unknown one
     assert review(admin, s, ids["ssc"], action="APPROVE").status_code == 404
     assert review(admin, s, "no-such-upload", action="APPROVE").status_code == 404
+
+
+# -- the full document matrix: optional documents and the new rules --
+
+def test_optional_documents_never_block_verified(admin):
+    s, token, c, ids = upload_all(admin, ALL_KEYS)  # no jee (no marks registered) and no gap certificate
+    for uid in ids.values():
+        r = review(admin, s, uid, action="APPROVE")
+    assert c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Verified (Pass)"
+    assert {d["doc_key"]: d["required"] for d in r.json()}["income"] is True
+
+    gap = upload(c, token, "gap", png_bytes(sharp_png())).json()  # an optional document can still be uploaded and reviewed
+    assert gap["required"] is False
+    assert c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Verified (Pass)"
+    review(admin, s, gap["id"], action="REJECT", query_reason="Stamp paper is missing")
+    assert c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Action Required / Query Raised"
+    review(admin, s, gap["id"], action="APPROVE")
+    assert c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Verified (Pass)"
+
+
+def test_uploads_outside_the_checklist_are_refused(admin):
+    s, token = portal_token(admin)  # OBC student: no EWS, no defence
+    c = make_client()
+    for key in ("ews", "defence", "pwd", "cet_jee"):
+        assert upload(c, token, key, png_bytes(sharp_png())).status_code == 404
+    assert upload(c, token, "ncl", png_bytes(sharp_png())).status_code == 200
+
+
+def test_master_data_has_every_document_type_and_category():
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Category, DocumentType
+
+    db = SessionLocal()
+    docs = set(db.execute(select(DocumentType.code)).scalars())
+    cats = set(db.execute(select(Category.code)).scalars())
+    db.close()
+    assert {"HSC_MARKSHEET", "SSC_MARKSHEET", "CET_SCORECARD", "LC", "DOMICILE", "CASTE_CERT", "CASTE_VALIDITY", "NCL", "EWS_CERT",
+            "INCOME_CERT", "PWD_CERT", "GAP_CERT", "DEFENCE_CERT"} <= docs
+    assert {"OPEN", "SC", "ST", "VJ", "NT", "VJNT", "OBC", "SEBC", "SBC", "EWS"} <= cats
+
+
+def doc(**fields):
+    return {"document_type_detected": "x", **fields}
+
+
+def test_ews_certificate_needs_the_full_form():
+    facts = {**FACTS, "category": "EWS"}
+    ok = verify.run_rules(facts, {"ews": doc(extracted_student_name="RAHUL SURESH PATIL", extracted_father_name="SURESH PATIL",
+                                             extracted_caste_category="Economically Weaker Section", issue_date="2026-04-01", valid_till_date="2027-03-31")}, TODAY)["ews"]
+    assert ok["ok"] and status_of(ok, "category") == "MATCH" and status_of(ok, "father") == "MATCH"
+    short = verify.run_rules(facts, {"ews": doc(extracted_student_name="RAHUL SURESH PATIL", extracted_caste_category="EWS")}, TODAY)["ews"]
+    assert status_of(short, "category") == "MISMATCH" and "Economically Weaker Section" in verify.remarks(short)
+    expired = verify.run_rules(facts, {"ews": doc(extracted_student_name="RAHUL SURESH PATIL", extracted_caste_category="Economically Weaker Section",
+                                                  valid_till_date="2026-03-31")}, TODAY)["ews"]
+    assert expired["flags"] == ["EXPIRED"] and not expired["ok"]
+
+
+def test_ncl_domicile_and_gap_check_name_father_and_validity():
+    ex = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="SHRI SURESH PATIL", issue_date="2026-05-01")
+    for key in ("ncl", "domicile", "gap"):
+        res = verify.run_rules(FACTS, {key: ex}, TODAY)[key]
+        assert [r["field"] for r in res["rows"]] == ["name", "father", "issue_date"] and res["ok"], key
+    stale = verify.run_rules(FACTS, {"ncl": {**ex, "valid_till_date": "2026-03-31"}}, TODAY)["ncl"]
+    assert stale["flags"] == ["EXPIRED"] and not stale["ok"]
+    assert status_of(verify.run_rules(FACTS, {"domicile": {**ex, "extracted_father_name": "GANESH PATIL"}}, TODAY)["domicile"], "father") == "MISMATCH"
+    assert status_of(verify.run_rules(FACTS, {"gap": doc(extracted_student_name="SOMEONE ELSE")}, TODAY)["gap"], "name") == "MISMATCH"
+
+
+def test_income_and_defence_certificates_issued_in_the_fathers_name_pass():
+    for key in ("income", "defence"):
+        res = verify.run_rules(FACTS, {key: doc(extracted_student_name="GANESH KRISHNA DESHMUKH")}, TODAY)[key]  # neither the student nor the father
+        assert status_of(res, "name") == "MISMATCH", key
+        res = verify.run_rules(FACTS, {key: doc(extracted_student_name="SHRI SURESH PATIL", extracted_annual_income=250000)}, TODAY)[key]
+        assert res["ok"] and status_of(res, "name") == "MATCH" and status_of(res, "father") == "MATCH", key
+        assert next(r for r in res["rows"] if r["field"] == "name")["remark"] == "Issued in the father's name."
+        own = verify.run_rules(FACTS, {key: doc(extracted_student_name="RAHUL SURESH PATIL", extracted_father_name="SURESH PATIL")}, TODAY)[key]
+        assert own["ok"]
+    # a certificate issued to the father is not a different person in the cross-document check
+    out = verify.run_rules(FACTS, {"ssc": SSC, "income": doc(extracted_student_name="SURESH PATIL")}, TODAY)
+    assert out["income"]["flags"] == [] and out["income"]["ok"]
+    # ... but other documents still must be the student
+    other = verify.run_rules(FACTS, {"ssc": SSC, "ncl": doc(extracted_student_name="GANESH KRISHNA DESHMUKH")}, TODAY)["ncl"]
+    assert "CROSS_DOC_IDENTITY_MISMATCH" in other["flags"]
+
+
+def test_cet_and_jee_marks_are_compared_only_when_registered_and_father_is_not_checked():
+    cet = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="NOT CHECKED", extracted_total_marks_or_percentage=95.12)
+    res = verify.run_rules({**FACTS, "cet_marks": 95.12}, {"mht_cet": cet}, TODAY)["mht_cet"]
+    assert [r["field"] for r in res["rows"]] == ["name", "marks"] and res["ok"]
+    assert status_of(verify.run_rules({**FACTS, "cet_marks": 80.0}, {"mht_cet": cet}, TODAY)["mht_cet"], "marks") == "MISMATCH"
+    assert [r["field"] for r in verify.run_rules(FACTS, {"mht_cet": cet}, TODAY)["mht_cet"]["rows"]] == ["name"]  # nothing registered to compare
+    jee = verify.run_rules({**FACTS, "jee_marks": 91.0}, {"jee": doc(extracted_student_name="RAHUL PATIL SURESH", extracted_total_marks_or_percentage=91.0)}, TODAY)["jee"]
+    assert jee["ok"] and status_of(jee, "marks") == "MATCH"
+    hsc = doc(extracted_student_name="PATIL RAHUL SURESH", extracted_father_name="WRONG FATHER", extracted_board_or_authority="Maharashtra State Board",
+              extracted_marks_obtained=82.5)
+    assert "father" not in [r["field"] for r in verify.run_rules(FACTS, {"hsc": hsc}, TODAY)["hsc"]["rows"]]
+
+
+def test_vj_and_nt_use_their_full_forms():
+    assert category_status("VJ", "Vimukta Jati (A)", "caste") == "MATCH"
+    assert category_status("NT", "Nomadic Tribes (B)", "caste_validity") == "MATCH"
+    assert category_status("NT", "NT-B") == "MISMATCH" and category_status("VJ", "VJ") == "MISMATCH"
+    assert category_status("NT", "Scheduled Caste") == "MISMATCH"
+
+
+def test_every_new_document_has_an_extraction_prompt():
+    expected = {
+        "mht_cet": ("percentile", "National Testing Agency"), "jee": ("percentile", "State Common Entrance Test Cell"),
+        "hsc": ("HSC", "percentage"), "ncl": ("उन्नत व प्रगत गटात", "31 March"), "income": ("उत्पन्नाचा दाखला", "extracted_annual_income"),
+        "domicile": ("अधिवास व राष्ट्रीयत्व प्रमाणपत्र", "Maharashtra"), "ews": ("Economically Weaker Section", "valid_till_date"),
+        "gap": ("affidavit", "stamp paper"), "defence": ("Sainik Welfare", "serviceman"),
+    }
+    for key, needles in expected.items():
+        prompt = vision.system_prompt(key)
+        assert prompt != vision.PROMPT and "PATIL SARTHAK MAHESH" in prompt or key in ("mht_cet", "jee", "hsc"), key
+        for needle in needles:
+            assert needle in prompt, (key, needle)
+    assert "extracted_annual_income" in vision.ExtractedDoc.model_fields

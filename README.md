@@ -137,8 +137,11 @@ Every state-changing request must send the header `X-AV-CSRF: 1` (the web app do
 1. **Register** a student (Gmail address required; category, board, quotas and SSC/HSC/CET/JEE marks). The student is emailed
    `/portal/<token>`; the admin can also press **Copy Student Upload Link** on the dashboard, after registering, or on the student page
    and open it in another tab to act as the student.
-2. **Student** (`/portal/<token>`): the checklist follows the registration (SSC, HSC, LC always; CET/JEE if marks were entered;
-   caste + caste validity unless General; defence / PWD certificates for those quotas). PDF/JPG/PNG only; page 1 of a PDF is rendered
+2. **Student** (`/portal/<token>`): the checklist follows the Maharashtra after-12th matrix. Everyone: MHT-CET, SSC, HSC, Leaving,
+   Income and Domicile certificates (JEE is required only if JEE marks were registered, and Gap is always Optional). Caste + Validity for
+   SC, ST, VJ, NT, VJNT, OBC, SEBC, SBC; Non-Creamy Layer for all of those except SC/ST; EWS Certificate for EWS only; Defence / PWD
+   certificates for those quotas. Open/General students get none of the category certificates. Optional documents are badged and never
+   block "Verified (Pass)". PDF/JPG/PNG only; page 1 of a PDF is rendered
    with PyMuPDF, then OpenCV measures size and blur (Laplacian variance). Unreadable files are rejected; a very blurry or tiny scan is kept and flagged "The document is very blurry, Try manualy verifying" for the admin. The same page is the live status tracker.
 3. **Admin** (student page): preview each document, then
    - **1. Extract Data via Groq AI** `POST /api/v1/admin/students/{id}/extract-ai[?upload_id=]` (`/extract-gemini` still works) reads the image into the fixed JSON fields;

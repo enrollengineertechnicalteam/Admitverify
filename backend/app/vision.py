@@ -30,6 +30,7 @@ class ExtractedDoc(BaseModel):
     extracted_caste_category: str | None = None
     extracted_marks_obtained: float | None = None
     extracted_total_marks_or_percentage: float | None = None
+    extracted_annual_income: float | None = None  # income certificate only
     issue_date: str | None = None  # YYYY-MM-DD
     valid_till_date: str | None = None  # YYYY-MM-DD
 
@@ -71,8 +72,49 @@ combine them, e.g. "Maratha - Socially and Educationally Backward Class". Transl
 If the certificate prints only a short form such as SEBC or OBC with no full form, return that short form unchanged. Never return the sub-caste alone."""
 
 
+# Maharashtra revenue certificates (MahaOnline, Tehsildar) are often Marathi or bilingual.
+DEVANAGARI = """Transliterate names into standard English capital letters (e.g. "पाटील सार्थक महेश" -> "PATIL SARTHAK MAHESH"). Convert Marathi digits (०१२३४५६७८९) to 0-9
+and all dates to YYYY-MM-DD. Never leave Devanagari characters in the returned values."""
+
+CET_PROMPT = """This document is an MHT-CET or JEE Main score card / marksheet. Return the candidate's name, father's name, mother's name and date of birth,
+and the issuing authority in extracted_board_or_authority (for example "State Common Entrance Test Cell, Maharashtra" or "National Testing Agency (NTA)").
+Put the percentile score as a number in extracted_total_marks_or_percentage; put a raw score in extracted_marks_obtained only if one is printed separately."""
+
+HSC_PROMPT = """This document is an HSC (12th) marksheet. Return the student's name, father's name, mother's name, the examining board in extracted_board_or_authority,
+the total marks obtained in extracted_marks_obtained and the percentage in extracted_total_marks_or_percentage."""
+
+NCL_PROMPT = """This document is a Non-Creamy Layer certificate (उन्नत व प्रगत गटात मोडत नसल्याचे प्रमाणपत्र), in Marathi or bilingual English / Marathi.
+Return the candidate's name and father's name, the category or the non-creamy-layer statement in extracted_caste_category (the full category name as printed),
+the issue date, and valid_till_date: the validity is strict (often up to 31 March of the admission year), so read it carefully."""
+
+INCOME_PROMPT = """This document is an Income Certificate (उत्पन्नाचा दाखला) issued by the Tehsildar / MahaOnline, often in Marathi.
+extracted_student_name is the person the certificate is for; when the student is named as son, daughter or ward, use the student's name there and put the parent in
+extracted_father_name. If only the parent is named, put that name in extracted_student_name. Put the annual income as a number in extracted_annual_income,
+and read issue_date and valid_till_date."""
+
+DOMICILE_PROMPT = """This document is a Domicile and Nationality certificate (अधिवास व राष्ट्रीयत्व प्रमाणपत्र) issued by a Maharashtra Tehsildar / Executive Magistrate.
+Return the student's name and father's name, the issuing authority and state in extracted_board_or_authority (for example "Maharashtra", and the nationality "Indian" if printed), and issue_date."""
+
+EWS_PROMPT = """This document is an Economically Weaker Section (EWS) eligibility certificate. Return the student's name and father's name.
+extracted_caste_category must be the words "Economically Weaker Section" in full when they are printed; if only the abbreviation EWS is printed, return that unchanged.
+Read issue_date and valid_till_date."""
+
+GAP_PROMPT = """This document is a Gap Certificate, an affidavit on stamp paper. Return the student's name, father's name and the date of the affidavit as issue_date."""
+
+DEFENCE_PROMPT = """This document is a Defence quota certificate (Zilla Sainik Welfare Officer / Ex-Serviceman / Active Service certificate).
+extracted_student_name is the ward (son or daughter) it names; extracted_father_name is the serviceman. If only the serviceman is named, put that name in
+extracted_student_name. Put the issuing office in extracted_board_or_authority and read issue_date."""
+
+DOC_PROMPTS = {
+    "lc": LC_PROMPT, "caste": CASTE_PROMPT, "caste_validity": CASTE_PROMPT,
+    "mht_cet": CET_PROMPT, "jee": CET_PROMPT, "hsc": HSC_PROMPT,
+    "ncl": NCL_PROMPT + "\n" + DEVANAGARI, "income": INCOME_PROMPT + "\n" + DEVANAGARI, "domicile": DOMICILE_PROMPT + "\n" + DEVANAGARI,
+    "ews": EWS_PROMPT + "\n" + DEVANAGARI, "gap": GAP_PROMPT + "\n" + DEVANAGARI, "defence": DEFENCE_PROMPT + "\n" + DEVANAGARI,
+}
+
+
 def system_prompt(doc_key: str | None) -> str:
-    extra = {"lc": LC_PROMPT, "caste": CASTE_PROMPT, "caste_validity": CASTE_PROMPT}.get(doc_key or "")
+    extra = DOC_PROMPTS.get(doc_key or "")
     return PROMPT + "\n\n" + extra if extra else PROMPT
 
 

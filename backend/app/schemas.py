@@ -99,7 +99,7 @@ class StudentIn(BaseModel):
     father_name: str
     dob: date
     board: Literal["Maharashtra State Board", "CBSE", "ICSE", "Other"]
-    category: Literal["General", "SEBC", "SBC", "VJNT", "OBC", "SC", "ST", "EWS"]
+    category: Literal["General", "SEBC", "SBC", "VJ", "NT", "VJNT", "OBC", "SC", "ST", "EWS"]
     defence_quota: bool = False
     pwd_quota: bool = False
     email: str
@@ -110,6 +110,11 @@ class StudentIn(BaseModel):
     jee_marks: float | None = Field(default=None, ge=0)
     year_id: int | None = None
     counsellor_id: str | None = None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _open(cls, v):
+        return "General" if isinstance(v, str) and v.strip().upper() == "OPEN" else v  # "Open" is how the matrix names General
 
     @field_validator("student_name_ssc", "father_name")
     @classmethod
@@ -275,6 +280,7 @@ class DocOut(BaseModel):
     id: str
     doc_key: str
     label: str
+    required: bool = True
     filename: str | None
     status: str  # uploaded | extracted | verified | mismatch | failed
     remarks: str | None
@@ -306,6 +312,7 @@ class ReviewIn(BaseModel):
 class SlotOut(BaseModel):
     key: str
     label: str
+    required: bool = True
     upload: DocOut | None
 
 

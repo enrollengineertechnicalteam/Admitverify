@@ -60,6 +60,12 @@ export function Matrix({ rows }: { rows: MatrixRow[] }) {
   );
 }
 
+/** Marks a document the student only has to upload when it applies (e.g. a gap certificate). */
+export function OptionalTag({ doc }: { doc: { required: boolean } }) {
+  if (doc.required) return null;
+  return <span className="ml-2 rounded border border-rule-strong px-1.5 py-0.5 align-middle text-[11px] font-semibold text-muted">Optional</span>;
+}
+
 /** The admin's manual decision. The student sees plain wording; the admin sees who decided it was manual. */
 export function ReviewBadge({ doc, admin }: { doc: Doc; admin?: boolean }) {
   if (doc.admin_review_status === "PENDING") return null;

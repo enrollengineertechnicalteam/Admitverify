@@ -45,6 +45,8 @@ CATEGORIES = [
     ("NTD", "Nomadic Tribe D (NT-D)", True),
     ("SBC", "Special Backward Class (SBC)", True),
     ("SEBC", "Socially and Educationally Backward Class (SEBC)", True),
+    ("NT", "Nomadic Tribe (NT)", True),
+    ("VJNT", "Vimukta Jati and Nomadic Tribes (VJNT)", True),
     ("EWS", "Economically Weaker Section (EWS)", False),
 ]
 ADDON_FLAGS = [("PWD", "Person with Disability"), ("DEFENCE", "Defence"), ("ORPHAN", "Orphan"), ("TFWS", "Tuition Fee Waiver Scheme")]
@@ -83,21 +85,23 @@ DOCUMENTS = [
     ("AADHAAR", "Aadhaar", True, [("Aadhaar card / e-Aadhaar", True, "Masked to last 4 digits")]),
     ("PWD_CERT", "PwD certificate", True, [("UDID / disability certificate", True, None)]),
     ("GAP_CERT", "Gap certificate", True, [("Affidavit", True, None)]),
+    ("DEFENCE_CERT", "Defence quota certificate", True, [("Zilla Sainik Welfare / Ex-Serviceman certificate", True, "Often Marathi")]),
 ]
 
-ALL_RESERVED = ["OBC", "SC", "ST", "VJ", "NTB", "NTC", "NTD", "SBC", "SEBC"]
-NCL_CATEGORIES = ["OBC", "VJ", "NTB", "NTC", "NTD", "SBC", "SEBC"]
+ALL_RESERVED = ["OBC", "SC", "ST", "VJ", "NT", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
+NCL_CATEGORIES = ["OBC", "VJ", "NT", "VJNT", "NTB", "NTC", "NTD", "SBC", "SEBC"]
 
 # FR-2.4 — base set for every category, then category-specific additions
 BASE_REQUIREMENTS = [
     ("HSC_MARKSHEET", Requirement.mandatory), ("SSC_MARKSHEET", Requirement.mandatory),
     ("CET_SCORECARD", Requirement.mandatory), ("LC", Requirement.mandatory),
-    ("DOMICILE", Requirement.mandatory), ("AADHAAR", Requirement.optional),
-    ("GAP_CERT", Requirement.conditional), ("PWD_CERT", Requirement.conditional),
+    ("DOMICILE", Requirement.mandatory), ("INCOME_CERT", Requirement.mandatory), ("AADHAAR", Requirement.optional),
+    ("GAP_CERT", Requirement.optional), ("PWD_CERT", Requirement.conditional), ("DEFENCE_CERT", Requirement.conditional),
 ]
 CONDITIONS = {
     "GAP_CERT": {"when": "gap_year", "note": "Only if there is a gap after 12th"},
     "PWD_CERT": {"when": "flag", "flag": "PWD"},
+    "DEFENCE_CERT": {"when": "flag", "flag": "DEFENCE"},
 }
 
 # Appendix A — fields per (doc code, variant) for the main variants; the rest is configured in Sprint 2
@@ -196,7 +200,7 @@ def seed(db: Session) -> None:
         if ccode in NCL_CATEGORIES:
             reqs.append(("NCL", Requirement.mandatory))
         if ccode == "EWS":
-            reqs += [("EWS_CERT", Requirement.mandatory), ("INCOME_CERT", Requirement.optional)]
+            reqs.append(("EWS_CERT", Requirement.mandatory))
         for dcode, req in reqs:
             _get_or_create(db, CategoryRequirement, {"category_id": cat.id, "document_type_id": docs[dcode].id, "year_id": year.id},
                            requirement=req, condition_json=CONDITIONS.get(dcode))

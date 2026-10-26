@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
 import { Button, Field, Input, Notice, Select } from "./ui";
-import { ApiError, BOARDS, CATEGORIES, type Student, type Year } from "@/lib/api";
+import { ApiError, BOARDS, CATEGORIES, categoryLabel, type Student, type Year } from "@/lib/api";
 
 export interface StudentFormValues {
   student_name_ssc: string;
@@ -178,11 +178,13 @@ export function StudentForm({
             ))}
           </Select>
         </Field>
-        <Field label="Category" htmlFor="category" error={errors.category} hint="Caste certificates are requested for every category except General.">
+        <Field label="Category" htmlFor="category" error={errors.category} hint="Decides which certificates are requested: caste and validity for reserved categories, non-creamy layer for OBC/SEBC/SBC/VJ/NT, EWS certificate for EWS.">
           <Select id="category" value={v.category} onChange={set("category")} invalid={!!errors.category}>
             <option value="">Select category</option>
             {CATEGORIES.map((c) => (
-              <option key={c}>{c}</option>
+              <option key={c} value={c}>
+                {categoryLabel(c)}
+              </option>
             ))}
           </Select>
         </Field>

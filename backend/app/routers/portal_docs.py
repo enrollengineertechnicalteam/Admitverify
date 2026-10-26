@@ -47,7 +47,7 @@ def portal_view(s: Student, db: Session) -> PortalOut:
     return PortalOut(
         name=s.name, registration_id=s.registration_id, category=s.caste_category, board=s.board,
         overall_status=overall_status(s, ups),
-        slots=[SlotOut(key=k, label=label, upload=doc_out(by_key[k]) if k in by_key else None) for k, label in checklist(s)],
+        slots=[SlotOut(key=k, label=label, required=req, upload=doc_out(by_key[k], req) if k in by_key else None) for k, label, req in checklist(s)],
     )
 
 
@@ -73,7 +73,8 @@ def upload(
 ):
     s, _ = ctx
     cfg = get_settings()
-    if doc_key not in dict(checklist(s)):
+    required = {k: req for k, _, req in checklist(s)}
+    if doc_key not in required:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This document is not on your checklist.")
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED:
@@ -109,4 +110,4 @@ def upload(
     audit(db, request, action="document.uploaded", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id,
           detail={"doc_key": doc_key, "blur": blur, "very_blurry": blurry})
     db.commit()
-    return UploadOut(**doc_out(up).model_dump(), warning=warning)
+    return UploadOut(**doc_out(up, required[doc_key]).model_dump(), warning=warning)

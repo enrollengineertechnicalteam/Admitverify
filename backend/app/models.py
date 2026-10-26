@@ -262,7 +262,7 @@ class Student(Base):
     dob: Mapped[date] = mapped_column(Date)
     father_name: Mapped[str | None] = mapped_column(String(160))
     board: Mapped[str | None] = mapped_column(String(32))  # Maharashtra State Board | CBSE | ICSE | Other
-    caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJNT | OBC | SC | ST | EWS
+    caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJ | NT | VJNT | OBC | SC | ST | EWS
     defence_quota: Mapped[bool] = mapped_column(Boolean, default=False)
     pwd_quota: Mapped[bool] = mapped_column(Boolean, default=False)
     ssc_total_marks: Mapped[float | None] = mapped_column(Float)
@@ -338,7 +338,7 @@ class Upload(Base):
     document_type_id: Mapped[int | None] = mapped_column(ForeignKey("document_type.id"))
     variant_id: Mapped[int | None] = mapped_column(ForeignKey("document_variant.id"))
     file_key: Mapped[str] = mapped_column(String(255))  # path under upload_dir
-    # Direct-upload portal: one current upload per checklist slot (ssc, hsc, lc, cet_jee, caste, ...).
+    # Direct-upload portal: one current upload per checklist slot (mht_cet, jee, ssc, hsc, lc, caste, ...).
     doc_key: Mapped[str | None] = mapped_column(String(24), index=True)
     filename: Mapped[str | None] = mapped_column(String(255))
     content_type: Mapped[str | None] = mapped_column(String(64))

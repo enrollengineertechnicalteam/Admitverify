@@ -10,7 +10,7 @@ from .. import verify, vision
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..documents import current_uploads, doc_out, image_mime, image_path, overall_status, sync_student_status
+from ..documents import current_uploads, docs_out, image_mime, image_path, overall_status, sync_student_status
 from ..models import AppUser, Student, Upload
 from ..schemas import DocOut, ReviewIn
 from ..security import invite_token_for
@@ -31,7 +31,8 @@ def _targets(db: Session, s: Student, upload_id: str | None) -> list[Upload]:
 
 @router.get("/documents", response_model=list[DocOut])
 def documents(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
-    return [doc_out(u) for u in current_uploads(db, _load(db, student_id, actor).id)]
+    s = _load(db, student_id, actor)
+    return docs_out(s, current_uploads(db, s.id))
 
 
 @router.get("/upload-link")
@@ -70,7 +71,7 @@ def extract_ai(student_id: str, request: Request, upload_id: str | None = None, 
     audit(db, request, action="document.extracted", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id,
           detail={"upload_id": upload_id})
     db.commit()
-    return [doc_out(u) for u in current_uploads(db, s.id)]
+    return docs_out(s, current_uploads(db, s.id))
 
 
 @router.post("/verify-rules", response_model=list[DocOut])
@@ -97,7 +98,7 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
     audit(db, request, action="document.verified", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id,
           detail={"upload_id": upload_id})
     db.commit()
-    return [doc_out(u) for u in all_ups]
+    return docs_out(s, all_ups)
 
 
 @router.post("/uploads/{upload_id}/review", response_model=list[DocOut])
@@ -117,4 +118,4 @@ def review_document(student_id: str, upload_id: str, body: ReviewIn, request: Re
           entity="student", entity_id=s.id,
           detail={"upload_id": up.id, "doc_key": up.doc_key, "reason": up.rejection_reason, "overall": overall_status(s, ups)})
     db.commit()
-    return [doc_out(u) for u in ups]
+    return docs_out(s, ups)

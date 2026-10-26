@@ -21,13 +21,23 @@ REQUIRED = {
     # DOB is anchored on the LC.
     "ssc": ("name", "board"),
     "hsc": ("name", "board", "marks"),
+    "mht_cet": ("name", "marks"),
+    "jee": ("name", "marks"),
     "lc": ("name", "father", "dob"),
-    "cet_jee": ("name", "marks"),
     "caste": ("name", "category"),
     "caste_validity": ("name", "category"),
+    "ncl": ("name",),
+    "income": ("name",),
+    "domicile": ("name",),
+    "gap": ("name",),
+    "ews": ("name", "category"),
     "defence": ("name",),
     "pwd": ("name",),
 }
+# The father's name is compared on these (mandatory on the LC, otherwise whenever the document prints one).
+FATHER_CHECKED = {"lc", "caste", "caste_validity", "ncl", "income", "domicile", "ews", "gap", "defence"}
+# Often issued to a parent, naming the student only as ward: a name that matches the father also passes.
+PARENT_ISSUED = {"income", "defence"}
 LABELS = {
     "name": "Student name", "father": "Father's name", "dob": "Date of birth", "board": "Board",
     "category": "Category", "marks": "Marks", "issue_date": "Issue date", "valid_till": "Valid till",
@@ -39,6 +49,8 @@ FULL_FORMS = {
     "OBC": ["Other Backward Class", "Other Backward Classes"],
     "SEBC": ["Socially and Educationally Backward Class", "Socially and Educationally Backward Classes"],
     "SBC": ["Special Backward Category", "Special Backward Class"],
+    "VJ": ["Vimukta Jati", "Denotified Tribe", "Nomadic Tribe"],
+    "NT": ["Nomadic Tribe", "Nomadic Tribes"],
     "VJNT": ["Vimukta Jati", "Denotified Tribe", "Nomadic Tribe"],
     "SC": ["Scheduled Caste"],
     "ST": ["Scheduled Tribe"],
@@ -135,12 +147,24 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     rows: list[dict] = []
     flags: list[str] = []
 
-    status, score = name_match(student["name"], ex.get("extracted_student_name"))
-    rows.append(_row("name", student["name"], ex.get("extracted_student_name"), status, score))
+    ex_name = ex.get("extracted_student_name")
+    status, score = name_match(student["name"], ex_name)
+    remark, by_father = None, None
+    if status != "MATCH" and doc_key in PARENT_ISSUED:
+        cand = _father_vs(name_tokens(student["father_name"]), name_tokens(ex_name), name_tokens(student["name"]))
+        # the father's name is a subset of the student's, so a clean father match beats a fuzzy student match
+        if cand[0] == "MATCH" or (status not in OK and cand[0] in OK):
+            (status, score), remark, by_father = cand, "Issued in the father's name.", cand
+    rows.append(_row("name", student["name"], ex_name, status, score, remark))
 
-    if doc_key != "ssc" and ("father" in want or ex.get("extracted_father_name")):
-        status, score = father_match(student["father_name"], ex.get("extracted_father_name"), ex.get("extracted_student_name"), student["name"])
-        rows.append(_row("father", student["father_name"], ex.get("extracted_father_name") or ex.get("extracted_student_name"), status, score))
+    if doc_key in FATHER_CHECKED and (by_father or "father" in want or ex.get("extracted_father_name")):
+        if by_father:
+            fstatus, fscore = by_father
+            shown = ex_name
+        else:
+            fstatus, fscore = father_match(student["father_name"], ex.get("extracted_father_name"), ex_name, student["name"])
+            shown = ex.get("extracted_father_name") or ex_name
+        rows.append(_row("father", student["father_name"], shown, fstatus, fscore))
 
     if doc_key != "ssc" and ("dob" in want or ex.get("extracted_dob")):
         got = parse_date(ex.get("extracted_dob"))
@@ -168,11 +192,9 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
                 remark += f" The document says {FULL_FORMS[said][0]}."
             rows.append(_row("category", expected, raw, "MISMATCH", scores[code], remark))
 
-    if "marks" in want:
-        registered = {
-            "hsc": [student["hsc_total_marks"]],
-            "cet_jee": [m for m in (student["cet_marks"], student["jee_marks"]) if m is not None],
-        }[doc_key]
+    registered = {"hsc": [student["hsc_total_marks"]], "mht_cet": [student["cet_marks"]], "jee": [student["jee_marks"]]}.get(doc_key, [])
+    registered = [m for m in registered if m is not None]
+    if "marks" in want and registered:  # a CET/JEE score is only compared when the admin registered one
         found = [m for m in (ex.get("extracted_marks_obtained"), ex.get("extracted_total_marks_or_percentage")) if m is not None]
         gap = min((abs(r - m) for r in registered for m in found), default=None)
         status = "MISSING" if gap is None else "MATCH" if gap <= 0.01 else "FUZZY_MATCH" if gap <= 0.5 else "MISMATCH"
@@ -192,7 +214,7 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     return {"rows": rows, "flags": flags}
 
 
-def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
+def cross_check(docs: dict[str, dict], student: dict | None = None) -> dict[str, dict]:
     """Every document must belong to the person on the SSC marksheet (the anchor)."""
     anchor = docs.get("ssc")
     if not anchor or not name_tokens(anchor.get("extracted_student_name")):
@@ -202,7 +224,8 @@ def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
         if key == "ssc" or not name_tokens(ex.get("extracted_student_name")):
             continue
         reasons = []
-        if name_match(anchor["extracted_student_name"], ex["extracted_student_name"])[0] == "MISMATCH":
+        issued_to_father = student and key in PARENT_ISSUED and name_match(student["father_name"], ex["extracted_student_name"])[0] in OK
+        if not issued_to_father and name_match(anchor["extracted_student_name"], ex["extracted_student_name"])[0] == "MISMATCH":
             reasons.append("name differs")
         lc_dob = (docs.get("lc") or {}).get("extracted_dob")  # the SSC may not print a DOB, so the LC is the anchor
         if key != "lc" and lc_dob and ex.get("extracted_dob") and lc_dob != ex["extracted_dob"]:
@@ -215,7 +238,7 @@ def cross_check(docs: dict[str, dict]) -> dict[str, dict]:
 def run_rules(student: dict, docs: dict[str, dict], today: date | None = None) -> dict[str, dict]:
     """docs: doc_key -> extracted JSON. Returns doc_key -> {rows, flags, ok}."""
     today = today or date.today()
-    cross = cross_check(docs)
+    cross = cross_check(docs, student)
     results = {}
     for key, ex in docs.items():
         res = verify_document(student, key, ex, today)

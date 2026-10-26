@@ -15,28 +15,44 @@ from .services import set_status
 BLURRY_WARNING = "The document is very blurry, Try manualy verifying"
 
 LABELS = {
+    "mht_cet": "MHT-CET Marksheet",
+    "jee": "JEE Marksheet",
     "ssc": "SSC Marksheet",
     "hsc": "HSC Marksheet",
-    "lc": "Leaving / Transfer Certificate (LC)",
-    "cet_jee": "CET / JEE Scorecard",
+    "lc": "Leaving Certificate",
     "caste": "Caste Certificate",
     "caste_validity": "Caste Validity Certificate",
-    "defence": "Defence Certificate",
-    "pwd": "PWD Certificate",
+    "ncl": "Non-Creamy Layer Certificate",
+    "income": "Income Certificate",
+    "domicile": "Domicile & Nationality Certificate",
+    "gap": "Gap Certificate (If applicable)",
+    "ews": "EWS Certificate",
+    "defence": "Defence Quota Certificate",
+    "pwd": "PWD / Disability Certificate",
 }
 
+# The Maharashtra after-12th document matrix: which category needs which certificate.
+CASTE_CATEGORIES = {"SC", "ST", "VJ", "NT", "VJNT", "OBC", "SEBC", "SBC"}
+NCL_CATEGORIES = CASTE_CATEGORIES - {"SC", "ST"}
 
-def checklist(s: Student) -> list[tuple[str, str]]:
-    keys = ["ssc", "hsc", "lc"]
-    if s.cet_marks is not None or s.jee_marks is not None:
-        keys.append("cet_jee")
-    if s.caste_category and s.caste_category != "General":
-        keys += ["caste", "caste_validity"]
+
+def checklist(s: Student) -> list[tuple[str, str, bool]]:
+    """(key, label, required) for what this student has to upload, from their category and quotas.
+    Open/General students need no caste, validity, non-creamy-layer or EWS certificate."""
+    cat = s.caste_category
+    slots = [("mht_cet", True), ("jee", s.jee_marks is not None), ("ssc", True), ("hsc", True), ("lc", True)]
+    if cat in CASTE_CATEGORIES:
+        slots += [("caste", True), ("caste_validity", True)]
+    if cat in NCL_CATEGORIES:
+        slots.append(("ncl", True))
+    slots += [("income", True), ("domicile", True), ("gap", False)]
+    if cat == "EWS":
+        slots.append(("ews", True))
     if s.defence_quota:
-        keys.append("defence")
+        slots.append(("defence", True))
     if s.pwd_quota:
-        keys.append("pwd")
-    return [(k, LABELS[k]) for k in keys]
+        slots.append(("pwd", True))
+    return [(k, LABELS[k], required) for k, required in slots]
 
 
 def current_uploads(db: Session, student_id: str) -> list[Upload]:
@@ -60,10 +76,10 @@ def image_mime(up: Upload) -> str:
     return "image/png" if up.content_type == "application/pdf" else up.content_type
 
 
-def doc_out(up: Upload) -> DocOut:
+def doc_out(up: Upload, required: bool = True) -> DocOut:
     v = up.verify_json or {}
     return DocOut(
-        id=up.id, doc_key=up.doc_key, label=LABELS[up.doc_key], filename=up.filename, status=up.status,
+        id=up.id, doc_key=up.doc_key, label=LABELS.get(up.doc_key, up.doc_key), required=required, filename=up.filename, status=up.status,
         remarks=up.remarks, quality_score=up.quality_score, uploaded_at=up.uploaded_at,
         quality_warning=BLURRY_WARNING if up.is_blurry else None,
         admin_review_status=up.admin_review_status, rejection_reason=up.rejection_reason, reviewed_at=up.reviewed_at,
@@ -76,18 +92,26 @@ def effective_state(u: Upload) -> str:
     return {"APPROVED": "verified", "REJECTED": "rejected"}.get(u.admin_review_status, u.status)
 
 
+def docs_out(s: Student, uploads: list[Upload]) -> list[DocOut]:
+    required = {k for k, _, r in checklist(s) if r}
+    return [doc_out(u, u.doc_key in required) for u in uploads]
+
+
 def overall_status(s: Student, uploads: list[Upload]) -> str:
+    """Judged on the mandatory documents only; an optional one never blocks "Verified (Pass)"."""
     by_key = {u.doc_key: u for u in uploads}
-    states = [effective_state(by_key[k]) for k, _ in checklist(s) if k in by_key]
-    if not states:
+    slots = checklist(s)
+    uploaded = [effective_state(by_key[k]) for k, _, _ in slots if k in by_key]
+    mandatory = [effective_state(by_key[k]) for k, _, r in slots if r and k in by_key]
+    if not uploaded:
         return "Awaiting uploads"
-    if "rejected" in states:
+    if "rejected" in uploaded:  # a query the admin raised matters even on an optional document
         return "Action Required / Query Raised"
-    if "mismatch" in states or "failed" in states:
+    if "mismatch" in mandatory or "failed" in mandatory:
         return "Mismatch Found"
-    if len(states) == len(checklist(s)) and all(x == "verified" for x in states):
+    if len(mandatory) == sum(1 for _, _, r in slots if r) and all(x == "verified" for x in mandatory):
         return "Verified (Pass)"
-    return "AI Extracted" if all(x in ("extracted", "verified") for x in states) else "Uploaded"
+    return "AI Extracted" if mandatory and all(x in ("extracted", "verified") for x in mandatory) else "Uploaded"
 
 
 def sync_student_status(s: Student, uploads: list[Upload]) -> None:

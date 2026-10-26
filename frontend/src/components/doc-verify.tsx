@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "./admin-shell";
-import { DocBadge, Flags, Matrix, QualityWarning, ReviewBadge } from "./doc-ui";
+import { DocBadge, Flags, Matrix, OptionalTag, QualityWarning, ReviewBadge } from "./doc-ui";
 import { Button, Notice, Spinner } from "./ui";
 import { ApiError, type Doc } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
@@ -102,7 +102,10 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
             <li key={d.id} className="space-y-3 rounded-lg border border-rule p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-semibold">{d.label}</div>
+                  <div className="font-semibold">
+                    {d.label}
+                    <OptionalTag doc={d} />
+                  </div>
                   <QualityWarning doc={d} />
                   <div className="truncate text-xs text-muted">
                     {d.filename} · {fmtDateTime(d.uploaded_at)}

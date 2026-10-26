@@ -121,7 +121,9 @@ export interface Year {
 }
 
 export const BOARDS = ["Maharashtra State Board", "CBSE", "ICSE", "Other"] as const;
-export const CATEGORIES = ["General", "SEBC", "SBC", "VJNT", "OBC", "SC", "ST", "EWS"] as const;
+export const CATEGORIES = ["General", "SC", "ST", "VJ", "NT", "VJNT", "OBC", "SEBC", "SBC", "EWS"] as const;
+/** "General" is the Open category of the admission matrix. */
+export const categoryLabel = (c: string) => (c === "General" ? "Open / General" : c);
 
 export type DocStatus = "uploaded" | "extracted" | "verified" | "mismatch" | "failed";
 export type MatrixStatus = "MATCH" | "FUZZY_MATCH" | "MISMATCH" | "MISSING";
@@ -140,6 +142,7 @@ export interface Doc {
   id: string;
   doc_key: string;
   label: string;
+  required: boolean;
   filename: string | null;
   status: DocStatus;
   remarks: string | null;
@@ -160,7 +163,7 @@ export interface Portal {
   category: string | null;
   board: string | null;
   overall_status: string;
-  slots: { key: string; label: string; upload: Doc | null }[];
+  slots: { key: string; label: string; required: boolean; upload: Doc | null }[];
 }
 
 export interface Me {
