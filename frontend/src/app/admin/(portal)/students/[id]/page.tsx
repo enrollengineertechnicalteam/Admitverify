@@ -75,7 +75,7 @@ export default function StudentPage() {
   const invite = d.invites[0];
   const live = invite && (invite.state === "active" || invite.state === "opened");
   const reached = STATUS_ORDER.indexOf(s.status);
-  const editable = ["invited", "link_opened", "uploading"].includes(s.status);
+  const editable = !["reviewed", "report_ready"].includes(s.status);
 
   return (
     <div className="space-y-6">

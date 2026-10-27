@@ -157,6 +157,8 @@ export interface Doc {
   admin_review_status: "PENDING" | "APPROVED" | "REJECTED";
   rejection_reason: string | null;
   reviewed_at: string | null;
+  pages: number;
+  locked: boolean; // approved or verified: the student can no longer replace it
   extracted: Record<string, string | number | null> | null;
   matrix: MatrixRow[];
   flags: string[];
@@ -225,6 +227,9 @@ function parseError(status: number, body: unknown): ApiError {
   if (status >= 500) return new ApiError(status, "The server hit a problem. Try again in a moment.");
   return new ApiError(status, "Request failed.");
 }
+
+/** Pass as the request init on automatic refreshes so they do not extend the 30-minute idle session. */
+export const POLL = { headers: { "X-AV-Background-Poll": "1" } } as const;
 
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, headers, ...rest } = init;

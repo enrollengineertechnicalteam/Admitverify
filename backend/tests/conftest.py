@@ -28,6 +28,12 @@ CSRF = {"X-AV-CSRF": "1"}
 
 
 @pytest.fixture(autouse=True)
+def no_vision_sleep(monkeypatch):
+    from app import vision
+    monkeypatch.setattr(vision, "_sleep", lambda s: None)  # retries and bulk spacing must not slow the tests
+
+
+@pytest.fixture(autouse=True)
 def fresh_db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi import Response
 from fastapi.responses import FileResponse
@@ -18,6 +20,7 @@ from ..security import invite_token_for
 from ..services import invite_state, latest_invite, now, portal_link, send_invite_now
 from .students import _load
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/students/{student_id}", tags=["verification"])
 
 
@@ -71,21 +74,25 @@ def document_file(student_id: str, upload_id: str, actor: AppUser = Depends(curr
 
 
 @router.get("/documents/{upload_id}/download")
-def document_download(student_id: str, upload_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+def document_download(student_id: str, upload_id: str, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     """The original file as uploaded, named {Student_Name}_{Document_Type}.ext."""
     s = _load(db, student_id, actor)
     up = db.get(Upload, upload_id)
     if not up or up.student_id != s.id or not file_path(up).exists():
         raise HTTPException(404, "No such document.")
+    audit(db, request, action="document.downloaded", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id, detail={"upload_id": up.id, "doc_key": up.doc_key})
+    db.commit()
     return FileResponse(file_path(up), media_type=up.content_type, filename=download_name(s, up))
 
 
 @router.get("/uploads/download-all-pdf")
-def download_all_pdf(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+def download_all_pdf(student_id: str, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
     data = merged_pdf(s, current_uploads(db, s.id))
     if data is None:
         raise HTTPException(404, "There are no documents to download yet.")
+    audit(db, request, action="document.downloaded_all", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id)
+    db.commit()
     name = f"{safe_name(s.name)}_{safe_name(s.registration_id)}_All_Documents.pdf"
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -94,13 +101,19 @@ def download_all_pdf(student_id: str, actor: AppUser = Depends(current_user), db
 @router.post("/extract-gemini", response_model=list[DocOut], include_in_schema=False)  # old name, kept so existing callers keep working
 def extract_ai(student_id: str, request: Request, upload_id: str | None = None, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
-    for up in _targets(db, s, upload_id):
+    for i, up in enumerate(_targets(db, s, upload_id)):
+        if i:
+            vision._sleep(vision.CALL_GAP_S)  # spread a bulk run out so the API's rate limit is not hit
         try:
             ex = vision.extract(image_path(up).read_bytes(), image_mime(up), up.doc_key)
         except vision.VisionNotConfigured as e:
             raise HTTPException(503, str(e))
-        except Exception as e:  # noqa: BLE001 — API/parse errors are recorded on the document
+        except vision.VisionError as e:
             up.status, up.remarks = "failed", f"AI extraction failed: {e}"[:500]
+            continue
+        except Exception:  # noqa: BLE001 — parse/file errors are logged, only a generic note is stored
+            log.exception("extraction failed for upload %s", up.id)
+            up.status, up.remarks = "failed", "AI extraction failed: the answer could not be read. Try again or review by hand."
             continue
         up.extracted_json, up.verify_json, up.status, up.remarks = ex.model_dump(), None, "extracted", None
         up.is_blurry = up.is_blurry or vision.looks_unreadable(ex)
@@ -130,7 +143,14 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
         if res is None:
             continue
         up.verify_json = {"rows": res["rows"], "flags": res["flags"]}
-        up.status, up.remarks = ("verified", None) if res["ok"] else ("mismatch", verify.remarks(res))
+        borderline = [r["label"] for r in res["rows"] if r["status"] == "FUZZY_MATCH"]
+        if not res["ok"]:
+            up.status, up.remarks = "mismatch", verify.remarks(res)
+        elif borderline:  # close but not exact: an admin approves it by hand
+            up.status, up.remarks = "extracted", "Needs admin review (partial match): " + ", ".join(borderline) + "."
+        else:
+            up.status, up.remarks = "verified", None
+    sync_student_status(s, all_ups)
     audit(db, request, action="document.verified", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id,
           detail={"upload_id": upload_id})
     db.commit()

@@ -299,7 +299,9 @@ def test_extract_then_verify_end_to_end(admin, monkeypatch):
 
     p = c.get(f"/api/v1/portal/{token}").json()
     assert p["overall_status"] == "Mismatch Found"
-    assert next(r for r in p["slots"][SSC_SLOT]["upload"]["matrix"] if r["field"] == "name")["status"] in ("MATCH", "FUZZY_MATCH")
+    up = p["slots"][SSC_SLOT]["upload"]
+    assert up["matrix"] == [] and up["extracted"] is None and up["flags"] == []  # the student never sees AI fields or the rule matrix
+    assert next(r for r in docs["ssc"]["matrix"] if r["field"] == "name")["status"] in ("MATCH", "FUZZY_MATCH")
     assert admin.get(f"{base}/documents/{ids['ssc']}/file").headers["content-type"] == "image/png"
 
 
@@ -360,7 +362,7 @@ def test_api_failure_is_recorded_on_the_document(admin, monkeypatch):
     monkeypatch.setattr(vision.httpx, "post", lambda *a, **k: FakeResp(429, "rate limit"))
     r = admin.post(f"/api/v1/admin/students/{s['id']}/extract-ai")
     assert r.status_code == 200 and r.json()[0]["status"] == "failed"
-    assert r.json()[0]["remarks"].startswith("AI extraction failed: Groq API 429")
+    assert r.json()[0]["remarks"].startswith("AI extraction failed: The AI service is busy (HTTP 429)")
 
 
 # -- Marathi leaving certificate --
@@ -496,7 +498,7 @@ def test_manual_approve_overrides_a_rejection_and_rule_mismatches(admin, monkeyp
     assert all(d["admin_review_status"] == "APPROVED" and d["rejection_reason"] is None for d in docs)
     assert all(d["status"] == "mismatch" for d in docs)  # the automatic result is kept; the manual decision overrides it
     assert c.get(f"/api/v1/portal/{token}").json()["overall_status"] == "Verified (Pass)"
-    assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "uploading"
+    assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "reviewed"
 
     # an approved document can still be rejected later
     review(admin, s, ids["hsc"], action="REJECT", query_reason="Marks are not visible")
@@ -979,8 +981,9 @@ def test_a_wrong_document_in_a_slot_is_flagged(slot, title, found):
 
 def test_a_title_nothing_recognises_and_a_missing_title():
     res = run_slot("income", doc(extracted_document_title="Electricity Bill", extracted_father_name="SURESH PATIL", valid_till_date="2027-03-31"))
-    assert next(r for r in res["rows"] if r["field"] == "title")["remark"] == "Wrong document uploaded: expected Income Certificate, the title reads 'Electricity Bill'"
-    assert not res["ok"]
+    row = next(r for r in res["rows"] if r["field"] == "title")
+    assert row["status"] == "FUZZY_MATCH" and row["remark"] == "Unrecognized heading — verify manually."  # not proof of a wrong file
+    assert res["ok"]
     no_title = run_slot("income", doc(extracted_father_name="SURESH PATIL", valid_till_date="2027-03-31"))
     assert status_of(no_title, "title") == "MISSING" and no_title["ok"]  # nothing to compare, so it cannot fail the document
     assert "Document title" not in (verify.remarks(no_title) or "")

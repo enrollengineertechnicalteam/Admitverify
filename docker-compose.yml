@@ -32,7 +32,9 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      AV_ENV: dev
+      AV_ENV: ${AV_ENV:-dev}
+      AV_COOKIE_SECURE: ${AV_COOKIE_SECURE:-false}
+      AV_TRUST_PROXY_HEADERS: ${AV_TRUST_PROXY_HEADERS:-true}
       AV_DATABASE_URL: postgresql+psycopg://admitverify:admitverify@db:5432/admitverify
       AV_SECRET_KEY: ${AV_SECRET_KEY:-dev-only-change-me-0123456789abcdef0123456789abcdef}
       # The address students open the upload link on; set it to your domain in production.

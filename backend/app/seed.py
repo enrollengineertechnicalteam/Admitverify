@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import SessionLocal
+from .documents import backfill_file_bytes
 from .models import (
     AddonFlag,
     AdmissionYear,
@@ -224,6 +225,7 @@ def main() -> int:
     db = SessionLocal()
     try:
         seed(db)
+        print(f"Stored {backfill_file_bytes(db)} existing upload file(s) in the database.")
     finally:
         db.close()
     print("Seed complete.")

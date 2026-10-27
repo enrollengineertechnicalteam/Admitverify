@@ -42,7 +42,7 @@ BAD_LOGIN = "Email or password is incorrect."
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     email = body.email.lower()
     limiter.hit(f"login:ip:{client_ip(request)}", limit=20, window_s=900)
-    limiter.hit(f"login:email:{email}", limit=5, window_s=900)
+    limiter.hit(f"login:email:{email}:{client_ip(request)}", limit=5, window_s=900)  # per email and address, so a stranger cannot lock the admin out
 
     user = db.execute(select(AppUser).where(AppUser.email == email)).scalar_one_or_none()
     if user is None:

@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +11,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="AV_", extra="ignore")
 
     env: Literal["dev", "test", "staging", "prod"] = "dev"
-    database_url: str = "postgresql+psycopg://admitverify:admitverify@localhost:5432/admitverify"
+    # AV_DATABASE_URL wins; the plain DATABASE_URL that Supabase, Render and Heroku-style hosts give you works as a fallback.
+    database_url: str = Field(
+        "postgresql+psycopg://admitverify:admitverify@localhost:5432/admitverify",
+        validation_alias=AliasChoices("AV_DATABASE_URL", "DATABASE_URL"),
+    )
 
     # Signing key for session cookies and challenge tokens. MUST be overridden outside dev.
     secret_key: str = "dev-only-change-me-0123456789abcdef0123456789abcdef"
@@ -23,6 +27,9 @@ class Settings(BaseSettings):
     admin_session_minutes: int = 30          # idle timeout, sliding (section 13.2)
     challenge_minutes: int = 5               # login -> 2FA step window
     cookie_secure: bool = False              # True behind HTTPS (staging/prod)
+    # Take the client IP from cf-connecting-ip / X-Forwarded-For. Right behind Vercel, Render or Cloudflare; set false when
+    # the API is reachable directly, because anyone can then send those headers.
+    trust_proxy_headers: bool = True
 
     # Invites and OTP (FR-1.3, section 13.2)
     invite_valid_days: int = 7
@@ -63,6 +70,15 @@ class Settings(BaseSettings):
 
     # CORS — only needed if the web app is served from a different origin than /api.
     cors_origins: list[str] = []
+
+    @field_validator("database_url")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        """Hosts hand out postgres:// or postgresql://, which SQLAlchemy would send to psycopg2; this app ships psycopg 3."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def is_dev(self) -> bool:

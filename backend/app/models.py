@@ -15,6 +15,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
+    LargeBinary,
     JSON,
     BigInteger,
     Boolean,
@@ -350,6 +351,9 @@ class Upload(Base):
     pages: Mapped[int] = mapped_column(Integer, default=1)
     quality_score: Mapped[float | None] = mapped_column(Float)
     is_blurry: Mapped[bool] = mapped_column(Boolean, default=False)  # very blurry/tiny scan, or the AI could not read it
+    # The file itself, kept beside the copy on disk: free hosts wipe the disk on restart, and ensure_upload_file() restores it from here.
+    # Deferred, so listing uploads never loads megabytes.
+    file_bytes: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
     uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"))  # set when counsellor uploads on behalf
     uploaded_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True)

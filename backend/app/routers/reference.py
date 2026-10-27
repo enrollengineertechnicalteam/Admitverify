@@ -41,6 +41,19 @@ def add_admission_year(body: YearIn, request: Request, actor: AppUser = Depends(
     return _year_out(year, 0)
 
 
+@router.post("/admission-years/{year_id}/make-current", response_model=YearOut)
+def make_year_current(year_id: int, request: Request, actor: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
+    year = db.get(AdmissionYear, year_id)
+    if year is None:
+        raise HTTPException(404, "No such academic year.")
+    for y in db.execute(select(AdmissionYear)).scalars():
+        y.is_active = y.id == year.id
+    audit(db, request, action="year.made_current", actor_type="user", actor_id=actor.id, entity="admission_year", entity_id=str(year.id), detail={"label": year.label})
+    db.commit()
+    count = db.execute(select(func.count()).select_from(Student).where(Student.year_id == year.id)).scalar_one()
+    return _year_out(year, count)
+
+
 @router.delete("/admission-years/{year_id}", status_code=204)
 def delete_admission_year(year_id: int, request: Request, actor: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
     year = db.get(AdmissionYear, year_id)

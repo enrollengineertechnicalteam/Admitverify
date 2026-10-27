@@ -22,8 +22,8 @@ app = FastAPI(
     title="AdmitVerify API",
     version="0.1.0",
     description="Admin sign-in with 2FA, student registration and invites, direct-upload portal, AI extraction and rule verification.",
-    docs_url=f"{API}/docs",
-    openapi_url=f"{API}/openapi.json",
+    docs_url=f"{API}/docs" if settings.is_dev else None,  # no API map on a public deployment
+    openapi_url=f"{API}/openapi.json" if settings.is_dev else None,
     redoc_url=None,
 )
 
@@ -46,9 +46,11 @@ def health():
     return {"ok": True, "env": settings.env}
 
 
-@app.get(f"{API}/dev/outbox", tags=["ops"])
-def dev_outbox():
-    """Emails captured by the console backend, so the flow can be demoed without SMTP. Dev only."""
-    if not (settings.is_dev and settings.email_backend == "console"):
-        raise HTTPException(404)
-    return list(DEV_OUTBOX)
+if settings.is_dev:
+
+    @app.get(f"{API}/dev/outbox", tags=["ops"])
+    def dev_outbox():
+        """Emails captured by the console backend, so the flow can be demoed without SMTP. Dev only."""
+        if settings.email_backend != "console":
+            raise HTTPException(404)
+        return list(DEV_OUTBOX)

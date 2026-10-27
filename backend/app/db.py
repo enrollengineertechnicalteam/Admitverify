@@ -10,14 +10,20 @@ class Base(DeclarativeBase):
     pass
 
 
-def make_engine(url: str | None = None):
-    url = url or get_settings().database_url
-    kwargs: dict = {"pool_pre_ping": True}
+def engine_kwargs(url: str) -> dict:
     if url.startswith("sqlite"):
         from sqlalchemy.pool import StaticPool
 
-        kwargs = {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool}
-    return create_engine(url, **kwargs)
+        return {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool}
+    kwargs: dict = {"pool_pre_ping": True, "pool_recycle": 1800}  # cloud hosts drop idle connections
+    if "pooler.supabase.com" in url or ":6543" in url:
+        kwargs["connect_args"] = {"prepare_threshold": None}  # PgBouncer in transaction mode cannot keep prepared statements
+    return kwargs
+
+
+def make_engine(url: str | None = None):
+    url = url or get_settings().database_url
+    return create_engine(url, **engine_kwargs(url))
 
 
 engine = make_engine()

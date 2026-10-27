@@ -42,6 +42,21 @@ export default function SuperAdminPowerPage() {
     }
   }
 
+  async function makeCurrent(y: Year) {
+    setBusy(`cur:${y.id}`);
+    setError(null);
+    setFlash(null);
+    try {
+      await call(`/admission-years/${y.id}/make-current`, { method: "POST" });
+      setFlash(`${y.label} is now the current academic year. New registrations default to it.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not reach the server.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function remove(y: Year) {
     setBusy(`del:${y.id}`);
     setError(null);
@@ -93,9 +108,16 @@ export default function SuperAdminPowerPage() {
                     </Button>
                   </div>
                 ) : (
-                  <Button variant="danger" className="min-h-8 px-3 text-xs" disabled={!!busy} onClick={() => setConfirming(y.id)}>
-                    Delete
-                  </Button>
+                  <div className="flex gap-2">
+                    {!y.is_active && (
+                      <Button variant="secondary" className="min-h-8 px-3 text-xs" busy={busy === `cur:${y.id}`} disabled={!!busy} onClick={() => makeCurrent(y)}>
+                        Make Current
+                      </Button>
+                    )}
+                    <Button variant="danger" className="min-h-8 px-3 text-xs" disabled={!!busy} onClick={() => setConfirming(y.id)}>
+                      Delete
+                    </Button>
+                  </div>
                 )}
               </li>
             ))}

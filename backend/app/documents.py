@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import Student, StudentStatus, Upload
+from .precheck import RENDER_DPI
 from .schemas import DocOut, SlotOut
 from .services import set_status
 
@@ -65,8 +66,37 @@ def current_uploads(db: Session, student_id: str) -> list[Upload]:
     ).scalars())
 
 
+def ensure_upload_file(up: Upload) -> Path:
+    """The upload's path on disk. If the container restarted and wiped the disk, the file (and a PDF's page-1 render) is
+    written back from the copy kept in the database. A file that is gone from both places simply does not exist."""
+    p = Path(get_settings().upload_dir) / up.file_key
+    if not p.exists() and up.file_bytes:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(up.file_bytes)
+    png = p.with_name(p.name + ".png")
+    if p.suffix == ".pdf" and p.exists() and not png.exists():
+        try:
+            with pymupdf.open(p) as src:
+                png.write_bytes(src[0].get_pixmap(dpi=RENDER_DPI).tobytes("png"))
+        except Exception:  # noqa: BLE001 — the preview then reports the file as missing
+            pass
+    return p
+
+
 def file_path(up: Upload) -> Path:
-    return Path(get_settings().upload_dir) / up.file_key
+    return ensure_upload_file(up)
+
+
+def backfill_file_bytes(db: Session) -> int:
+    """Store the bytes of files that exist only on disk (uploads made before the column was added)."""
+    n = 0
+    for up in db.execute(select(Upload).where(Upload.file_bytes.is_(None))).scalars():
+        p = Path(get_settings().upload_dir) / up.file_key
+        if p.exists():
+            up.file_bytes = p.read_bytes()
+            n += 1
+    db.commit()
+    return n
 
 
 def image_path(up: Upload) -> Path:
@@ -79,14 +109,23 @@ def image_mime(up: Upload) -> str:
     return "image/png" if up.content_type == "application/pdf" else up.content_type
 
 
-def doc_out(up: Upload, required: bool = True) -> DocOut:
+STUDENT_FAILED = "We could not read this document automatically. Our team will check it by hand."
+
+
+def doc_out(up: Upload, required: bool = True, student_view: bool = False) -> DocOut:
+    """The student view carries no AI fields, rule matrix or technical error text; only what the student needs to act on."""
     v = up.verify_json or {}
+    remarks = up.remarks
+    if student_view:
+        remarks = STUDENT_FAILED if up.status == "failed" else (remarks if up.status == "uploaded" else None)
     return DocOut(
         id=up.id, doc_key=up.doc_key, label=LABELS.get(up.doc_key, up.doc_key), required=required, filename=up.filename, status=up.status,
-        remarks=up.remarks, quality_score=up.quality_score, uploaded_at=up.uploaded_at,
+        remarks=remarks, quality_score=up.quality_score, uploaded_at=up.uploaded_at,
         quality_warning=BLURRY_WARNING if up.is_blurry else None,
         admin_review_status=up.admin_review_status, rejection_reason=up.rejection_reason, reviewed_at=up.reviewed_at,
-        extracted=up.extracted_json, matrix=v.get("rows", []), flags=v.get("flags", []),
+        pages=up.pages or 1, locked=effective_state(up) == "verified",
+        extracted=None if student_view else up.extracted_json,
+        matrix=[] if student_view else v.get("rows", []), flags=[] if student_view else v.get("flags", []),
     )
 
 
@@ -100,10 +139,10 @@ def docs_out(s: Student, uploads: list[Upload]) -> list[DocOut]:
     return [doc_out(u, u.doc_key in required) for u in uploads]
 
 
-def slots_out(s: Student, uploads: list[Upload]) -> list[SlotOut]:
+def slots_out(s: Student, uploads: list[Upload], student_view: bool = False) -> list[SlotOut]:
     """Every document this student has to (or may) upload, with the current upload if there is one."""
     by_key = {u.doc_key: u for u in uploads}
-    return [SlotOut(key=k, label=label, required=req, upload=doc_out(by_key[k], req) if k in by_key else None) for k, label, req in checklist(s)]
+    return [SlotOut(key=k, label=label, required=req, upload=doc_out(by_key[k], req, student_view) if k in by_key else None) for k, label, req in checklist(s)]
 
 
 def overall_status(s: Student, uploads: list[Upload]) -> str:
@@ -124,11 +163,21 @@ def overall_status(s: Student, uploads: list[Upload]) -> str:
 
 
 def sync_student_status(s: Student, uploads: list[Upload]) -> None:
-    """A rejected document puts the student at 'needs re-upload'; once none is left rejected they go back to uploading."""
+    """A rejected document puts the student at 'needs re-upload'; once none is left rejected they go back to uploading.
+    Every required document uploaded makes it 'submitted'; every one approved or verified makes it 'reviewed'."""
     if any(u.admin_review_status == "REJECTED" for u in uploads):
         set_status(s, StudentStatus.needs_reupload)
-    elif s.status == StudentStatus.needs_reupload:
+        return
+    if s.status == StudentStatus.needs_reupload:
         set_status(s, StudentStatus.uploading)
+    if s.status not in (StudentStatus.invited, StudentStatus.link_opened, StudentStatus.uploading, StudentStatus.submitted, StudentStatus.reviewed):
+        return
+    by_key = {u.doc_key: u for u in uploads}
+    required = [k for k, _, r in checklist(s) if r]
+    if not required or any(k not in by_key for k in required):
+        return
+    done = all(effective_state(by_key[k]) == "verified" for k in required)
+    set_status(s, StudentStatus.reviewed if done else StudentStatus.submitted)
 
 
 def safe_name(text: str) -> str:

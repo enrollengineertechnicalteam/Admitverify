@@ -14,6 +14,7 @@ from .security import ADMIN_COOKIE, STUDENT_COOKIE, sign, unsign
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_HEADER = "x-av-csrf"
+POLL_HEADER = "x-av-background-poll"
 
 
 def csrf_guard(request: Request) -> None:
@@ -49,8 +50,10 @@ def current_user(request: Request, response: Response, db: Session = Depends(get
     user = db.get(AppUser, data["sub"])
     if not user or not user.is_active or user.session_epoch != data.get("ep"):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your session has ended. Sign in again.")
-    # Sliding 30-minute idle timeout: every authenticated call extends the session.
-    issue_admin_session(response, user)
+    # Sliding 30-minute idle timeout: every authenticated call extends the session, except the page's own background polling,
+    # which would otherwise keep an unattended tab signed in for ever.
+    if request.headers.get(POLL_HEADER) != "1":
+        issue_admin_session(response, user)
     return user
 
 

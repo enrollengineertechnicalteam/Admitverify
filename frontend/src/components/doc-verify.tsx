@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdmin } from "./admin-shell";
 import { DocBadge, Flags, Matrix, OptionalTag, PendingSummary, QualityWarning, ReviewBadge } from "./doc-ui";
 import { Button, Notice, Spinner } from "./ui";
-import { ApiError, type Doc, type Slot } from "@/lib/api";
+import { ApiError, POLL, type Doc, type Slot } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 
 type Step = "extract-ai" | "verify-rules";
@@ -24,16 +24,49 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
   const [rejecting, setRejecting] = useState<string | null>(null); // upload id whose reject form is open
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const loadFailed = useRef(false);
 
-  const load = useCallback(() => Promise.all([call<Doc[]>(`/admin/students/${studentId}/documents`), call<Slot[]>(`/admin/students/${studentId}/checklist`)]).then(([d, s]) => {
+  const load = useCallback((background = false) => Promise.all([call<Doc[]>(`/admin/students/${studentId}/documents`, background ? POLL : undefined), call<Slot[]>(`/admin/students/${studentId}/checklist`, background ? POLL : undefined)]).then(([d, s]) => {
     setDocs(d);
     setSlots(s);
-  }).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load documents.")), [call, studentId]);
+    if (loadFailed.current) {
+      loadFailed.current = false;
+      setError(null); // a load error clears itself once a later load works
+    }
+  }).catch((e) => {
+    loadFailed.current = true;
+    setError(e instanceof ApiError ? e.message : "Could not load documents.");
+  }), [call, studentId]);
+
+  /** Fetches with the session cookie and saves the file; a failure shows here instead of navigating to raw JSON. */
+  async function download(url: string, key: string) {
+    setBusy(key);
+    setError(null);
+    try {
+      const r = await fetch(url, { credentials: "include" });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        throw new Error(typeof body?.detail === "string" ? body.detail : `Download failed (${r.status}).`);
+      }
+      const name = /filename="?([^";]+)"?/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "document";
+      const href = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(href);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Download failed.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   useEffect(() => {
     load();
     // Pick up uploads the student makes in the other tab.
-    const id = setInterval(() => document.visibilityState === "visible" && !busy && load(), 5000);
+    const id = setInterval(() => document.visibilityState === "visible" && !busy && load(true), 5000);
     return () => clearInterval(id);
   }, [load, busy]);
 
@@ -95,12 +128,9 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
         {docs && docs.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {stepButtons()}
-            <a
-              href={`/api/v1/admin/students/${studentId}/uploads/download-all-pdf`}
-              className="inline-flex min-h-10 items-center justify-center rounded-md border border-rule-strong bg-surface px-4 text-sm font-semibold text-ink hover:border-ink"
-            >
+            <Button variant="secondary" busy={busy === "dl:all"} disabled={!!busy} onClick={() => download(`/api/v1/admin/students/${studentId}/uploads/download-all-pdf`, "dl:all")}>
               Download All Documents (PDF)
-            </a>
+            </Button>
           </div>
         )}
       </div>
@@ -136,15 +166,12 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
               <Flags doc={d} />
               {d.remarks && <p className="text-sm text-seal">{d.remarks}</p>}
               <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" className="min-h-8 px-3 text-xs" onClick={() => setPreview(d)}>
+                <Button variant="ghost" className="min-h-8 px-3 text-xs" onClick={() => { setPreviewFailed(false); setPreview(d); }}>
                   Preview
                 </Button>
-                <a
-                  href={`/api/v1/admin/students/${studentId}/documents/${d.id}/download`}
-                  className="inline-flex min-h-8 items-center justify-center rounded-md px-3 text-xs font-semibold text-ink hover:bg-ink-soft"
-                >
+                <Button variant="ghost" className="min-h-8 px-3 text-xs" busy={busy === `dl:${d.id}`} disabled={!!busy} onClick={() => download(`/api/v1/admin/students/${studentId}/documents/${d.id}/download`, `dl:${d.id}`)}>
                   Download
-                </a>
+                </Button>
                 {stepButtons(d.id, true)}
               </div>
               <div className="space-y-2 border-t border-rule pt-3">
@@ -230,7 +257,8 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
           <div role="dialog" aria-modal="true" aria-label={`Preview of ${preview.label}`} className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-lg bg-surface" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-rule px-4 py-2">
               <div className="font-semibold">
-                {preview.label} <span className="text-xs font-normal text-muted">{preview.filename} (page 1)</span>
+                {preview.label} <span className="text-xs font-normal text-muted">{preview.filename}</span>
+                {preview.pages > 1 && <span className="ml-2 rounded bg-amber-soft px-1.5 py-0.5 text-xs font-semibold text-amber">Page 1 of {preview.pages}: only the first page is checked</span>}
               </div>
               <Button variant="ghost" className="min-h-8" onClick={() => setPreview(null)} autoFocus>
                 Close
@@ -238,7 +266,11 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
             </div>
             <div className="overflow-auto bg-paper p-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`/api/v1/admin/students/${studentId}/documents/${preview.id}/file`} alt={preview.label} className="mx-auto h-auto max-w-full" />
+              {previewFailed ? (
+                <p className="p-6 text-center text-sm text-seal">The preview could not be loaded. The file may be missing; ask the student to upload it again.</p>
+              ) : (
+                <img src={`/api/v1/admin/students/${studentId}/documents/${preview.id}/file`} alt={preview.label} className="mx-auto h-auto max-w-full" onError={() => setPreviewFailed(true)} />
+              )}
             </div>
           </div>
         </div>

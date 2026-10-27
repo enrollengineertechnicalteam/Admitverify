@@ -90,6 +90,31 @@ class CounsellorRef(ORM):
 # ── students ──
 GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@gmail\.com$")
 
+def _key(v: str) -> str:
+    return re.sub(r"\s+", "", v).lower()
+
+
+def _alias(v, aliases: dict[str, str], values: tuple[str, ...]):
+    if not isinstance(v, str):
+        return v
+    k = _key(v)
+    return aliases.get(k) or next((x for x in values if _key(x) == k), v.strip())
+
+
+CATEGORY_VALUES = ("General", "SEBC", "SBC", "VJ", "NT", "NT-B", "NT-C", "NT-D", "VJNT", "OBC", "SC", "ST", "EWS")
+CATEGORY_ALIASES = {
+    "open": "General", "open/general": "General", "vj/dt(a)": "VJ", "vj/dt": "VJ", "dt(a)": "VJ", "vjdt": "VJ",
+    "nt-b(nt-1)": "NT-B", "nt-c(nt-2)": "NT-C", "nt-d(nt-3)": "NT-D", "nt-1": "NT-B", "nt-2": "NT-C", "nt-3": "NT-D",
+}
+BOARD_VALUES = ("Maharashtra State Board", "CBSE", "ICSE / CISCE", "IB / IGCSE", "ICSE / ISC", "IB", "NIOS", "Other State Board")
+BOARD_ALIASES = {
+    "maharashtra": "Maharashtra State Board", "maharashtraboard": "Maharashtra State Board", "msbshse": "Maharashtra State Board",
+    "icse": "ICSE / CISCE", "cisce": "ICSE / CISCE", "icse/cisce": "ICSE / CISCE", "igcse": "IB / IGCSE",
+    "other": "Other State Board", "otherboard": "Other State Board",
+}
+HSC_ALIASES = {"icse": "ICSE / ISC", "isc": "ICSE / ISC", "ib/igcse": "IB", "igcse": "IB"}
+
+
 class StudentIn(BaseModel):
     student_name_ssc: str
     father_name: str
@@ -110,8 +135,15 @@ class StudentIn(BaseModel):
 
     @field_validator("category", mode="before")
     @classmethod
-    def _open(cls, v):
-        return "General" if isinstance(v, str) and v.strip().upper() == "OPEN" else v  # "Open" is how the matrix names General
+    def _category(cls, v):
+        """Accepts the dropdown's own labels ("Open / General", "NT-B (NT-1)") as well as the stored values, in any case."""
+        return _alias(v, CATEGORY_ALIASES, CATEGORY_VALUES)
+
+    @field_validator("ssc_board", "hsc_board", mode="before")
+    @classmethod
+    def _board(cls, v, info):
+        hsc = info.field_name == "hsc_board"
+        return _alias(v, {**BOARD_ALIASES, **HSC_ALIASES} if hsc else BOARD_ALIASES, BOARD_VALUES)
 
     @field_validator("student_name_ssc", "father_name")
     @classmethod
@@ -310,6 +342,8 @@ class DocOut(BaseModel):
     admin_review_status: Literal["PENDING", "APPROVED", "REJECTED"] = "PENDING"
     rejection_reason: str | None = None  # the admin's query, shown to the student
     reviewed_at: datetime | None = None
+    pages: int = 1  # only page 1 of a multi-page PDF is read
+    locked: bool = False  # approved or verified: the student can no longer replace it
     extracted: dict | None = None
     matrix: list[dict] = []
     flags: list[str] = []

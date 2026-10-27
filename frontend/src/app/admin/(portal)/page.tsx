@@ -7,7 +7,7 @@ import { useAdmin } from "@/components/admin-shell";
 import { CopyLinkButton } from "@/components/copy-link";
 import { Pipeline } from "@/components/pipeline";
 import { ButtonLink, cx, Input, InviteNote, Notice, PageHeader, Select, Spinner, StatusBadge } from "@/components/ui";
-import { ApiError, STATUS_LABEL, type StudentPage, type StudentStatus, type Year } from "@/lib/api";
+import { ApiError, POLL, STATUS_LABEL, type StudentPage, type StudentStatus, type Year } from "@/lib/api";
 import { fmtDate, fmtMobile, relative } from "@/lib/format";
 
 const POLL_MS = 5000;
@@ -60,9 +60,9 @@ function Dashboard() {
     return p.toString();
   }, [status, q, counsellor, from, to, year, page]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     try {
-      const d = await call<StudentPage>(`/students?${query}`);
+      const d = await call<StudentPage>(`/students?${query}`, background ? POLL : undefined);
       // Mark rows whose status moved since the previous poll so the change is visible.
       const moved = new Set<string>();
       for (const s of d.items) {
@@ -85,7 +85,7 @@ function Dashboard() {
   useEffect(() => {
     load();
     const id = setInterval(() => {
-      if (document.visibilityState === "visible") load();
+      if (document.visibilityState === "visible") load(true);
       setNow(new Date());
     }, POLL_MS);
     return () => clearInterval(id);

@@ -4,20 +4,36 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 
 import cv2
 import httpx
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from .config import get_settings
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+RETRIES = 3  # extra tries on 429 / 5xx / network errors
+CALL_GAP_S = 0.5  # pause between documents in a bulk run
+_sleep = time.sleep
 MAX_IMAGE_BYTES = 3_000_000  # Groq rejects base64 images over 4 MB; base64 adds a third
 
 
 class VisionNotConfigured(RuntimeError):
     pass
+
+
+class VisionError(RuntimeError):
+    """A failure whose message is safe to show to staff (no paths, no stack traces)."""
+
+
+def _num(v):
+    """Models write '88.4%', '442/500' or '1,20,000/-'; take the first number."""
+    if v is None or isinstance(v, (int, float)):
+        return v
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v).replace(",", ""))
+    return float(m.group()) if m else None
 
 
 class ExtractedDoc(BaseModel):
@@ -34,6 +50,18 @@ class ExtractedDoc(BaseModel):
     extracted_annual_income: float | None = None  # income certificate only
     issue_date: str | None = None  # YYYY-MM-DD
     valid_till_date: str | None = None  # YYYY-MM-DD
+
+    @field_validator("extracted_marks_obtained", "extracted_total_marks_or_percentage", "extracted_annual_income", mode="before")
+    @classmethod
+    def _lenient_number(cls, v):
+        return _num(v)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _join_lists(cls, v, info):
+        if isinstance(v, (list, tuple)):  # a name returned as ["RAHUL", "PATIL"]
+            return " ".join(str(x) for x in v)
+        return v
 
 
 PROMPT = """You read Indian engineering-admission documents: Maharashtra State Board, CBSE and ICSE SSC/HSC marksheets,
@@ -155,23 +183,46 @@ def extract(image: bytes, mime: str, doc_key: str | None = None) -> ExtractedDoc
         raise VisionNotConfigured("Set GROQ_API_KEY to enable AI extraction.")
     image, mime = _fit(image, mime)
     uri = f"data:{mime};base64,{base64.b64encode(image).decode()}"
-    resp = httpx.post(
-        GROQ_URL,
-        headers={"Authorization": f"Bearer {s.groq_api_key}"},
-        json={
-            "model": s.groq_model,
-            "temperature": 0.0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt(doc_key)},
-                {"role": "user", "content": [
-                    {"type": "text", "text": "Extract the fields from this document as JSON."},
-                    {"type": "image_url", "image_url": {"url": uri}},
-                ]},
-            ],
-        },
-        timeout=90,
-    )
+    body = {
+        "model": s.groq_model,
+        "temperature": 0.0,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt(doc_key)},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Extract the fields from this document as JSON."},
+                {"type": "image_url", "image_url": {"url": uri}},
+            ]},
+        ],
+    }
+    for attempt in range(RETRIES + 1):
+        last = attempt == RETRIES
+        try:
+            resp = httpx.post(GROQ_URL, headers={"Authorization": f"Bearer {s.groq_api_key}"}, json=body, timeout=90)
+        except httpx.TransportError as exc:
+            if last:
+                raise VisionError("The AI service could not be reached. Try again in a minute.") from exc
+            _sleep(2**attempt)
+            continue
+        if resp.status_code == 429 or resp.status_code >= 500:
+            if last:
+                raise VisionError(f"The AI service is busy (HTTP {resp.status_code}). Try again in a minute.")
+            _sleep(_retry_after(resp, attempt))
+            continue
+        break
     if resp.status_code != 200:
-        raise RuntimeError(f"Groq API {resp.status_code}: {resp.text[:300]}")
-    return _parse(resp.json()["choices"][0]["message"]["content"])
+        raise VisionError(f"Groq API {resp.status_code}: {resp.text[:300]}")
+    try:
+        content = resp.json()["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise VisionError("The AI service returned an unexpected response.") from exc
+    if not content:
+        raise VisionError("The AI service returned an empty answer.")
+    return _parse(content)
+
+
+def _retry_after(resp, attempt: int) -> float:
+    try:
+        return min(float(resp.headers.get("Retry-After")), 30.0)
+    except (TypeError, ValueError, AttributeError):
+        return float(2**attempt)

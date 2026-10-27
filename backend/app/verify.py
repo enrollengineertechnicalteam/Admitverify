@@ -58,20 +58,23 @@ LABELS = {
 TITLES = {
     "mht_cet": ("MHT-CET Marksheet", ["MHT-CET", "STATE COMMON ENTRANCE TEST", "SCORECARD", "PCM", "PCB"]),
     "jee": ("JEE Marksheet", ["JEE", "JOINT ENTRANCE EXAMINATION", "NATIONAL TESTING AGENCY", "NTA"]),
-    "ssc": ("SSC Marksheet", ["SECONDARY SCHOOL CERTIFICATE", "SSC", "STATEMENT OF MARKS", "CLASS X", "10TH"]),
-    "hsc": ("HSC Marksheet", ["HIGHER SECONDARY CERTIFICATE", "HSC", "CLASS XII", "12TH"]),
+    "ssc": ("SSC Marksheet", ["SECONDARY SCHOOL CERTIFICATE", "SSC", "STATEMENT OF MARKS", "CLASS X", "10TH", "ALL INDIA SECONDARY SCHOOL EXAMINATION",
+                                   "INDIAN CERTIFICATE OF SECONDARY EDUCATION", "ICSE", "NATIONAL INSTITUTE OF OPEN SCHOOLING", "NIOS"]),
+    "hsc": ("HSC Marksheet", ["HIGHER SECONDARY CERTIFICATE", "HSC", "CLASS XII", "12TH", "ALL INDIA SENIOR SCHOOL CERTIFICATE", "SENIOR SCHOOL CERTIFICATE",
+                                 "SENIOR SECONDARY", "INDIAN SCHOOL CERTIFICATE", "ISC", "NATIONAL INSTITUTE OF OPEN SCHOOLING", "NIOS",
+                                 "INTERNATIONAL BACCALAUREATE"]),
     "lc": ("Leaving Certificate", ["LEAVING CERTIFICATE", "SCHOOL LEAVING", "COLLEGE LEAVING", "TRANSFER CERTIFICATE", "शाळा सोडल्याचा दाखला"]),
-    "caste": ("Caste Certificate", ["CASTE CERTIFICATE", "जातीचा दाखला", "जात प्रमाणपत्र", "SCHEDULED CASTE", "OTHER BACKWARD CLASS", "NOMADIC TRIBE", "VIMUKTA JATI"]),
+    "caste": ("Caste Certificate", ["CASTE CERTIFICATE", "CERTIFICATE OF CASTE", "जातीचा दाखला", "जात प्रमाणपत्र", "SCHEDULED CASTE", "OTHER BACKWARD CLASS", "NOMADIC TRIBE", "VIMUKTA JATI"]),
     "caste_validity": ("Caste Validity Certificate", ["CASTE VALIDITY", "CERTIFICATE OF VALIDITY", "जात वैधता प्रमाणपत्र", "SCRUTINY COMMITTEE"]),
     "ncl": ("Non-Creamy Layer Certificate", ["NON-CREAMY LAYER", "NON CREAMY LAYER", "उन्नत व प्रगत गटात मोडत नसल्याचे प्रमाणपत्र"]),
     "income": ("Income Certificate", ["INCOME CERTIFICATE", "CERTIFICATE OF INCOME", "ANNUAL INCOME CERTIFICATE", "उत्पन्नाचा दाखला", "उत्पन्नाचे प्रमाणपत्र", "मिळकतीचा दाखला"]),
     "domicile": ("Domicile & Nationality Certificate", ["DOMICILE", "NATIONALITY", "अधिवास", "राष्ट्रीयत्व"]),
-    "ews": ("EWS Certificate", ["ECONOMICALLY WEAKER SECTION", "EWS", "आर्थिकदृष्ट्या दुर्बल घटक"]),
-    "gap": ("Gap Certificate", ["GAP CERTIFICATE", "AFFIDAVIT", "प्रतिज्ञापत्र"]),
+    "ews": ("EWS Certificate", ["ECONOMICALLY WEAKER SECTION", "EWS", "INCOME AND ASSET CERTIFICATE", "आर्थिकदृष्ट्या दुर्बल घटक"]),
+    "gap": ("Gap Certificate", ["GAP CERTIFICATE", "AFFIDAVIT", "DECLARATION", "प्रतिज्ञापत्र"]),
     "defence": ("Defence Certificate", ["DEFENCE", "EX-SERVICEMAN", "SAINIK", "ACTIVE SERVICE"]),
-    "pwd": ("PWD / Disability Certificate", ["DISABILITY", "PERSON WITH DISABILITY", "PWD", "DIVYANG"]),
+    "pwd": ("PWD / Disability Certificate", ["DISABILITY", "PERSON WITH DISABILITY", "PWD", "DIVYANG", "UDID", "UNIQUE DISABILITY ID"]),
 }
-TITLE_EXCLUDES = {"ssc": ["HIGHER SECONDARY", "CLASS XII", "12TH"], "caste": ["VALIDITY"]}
+TITLE_EXCLUDES = {"ssc": ["HIGHER SECONDARY", "SENIOR SECONDARY", "SENIOR SCHOOL", "CLASS XII", "12TH"], "caste": ["VALIDITY"]}
 # Caste and validity certificates state the category in full, so only the full form of the category the admin
 # registered counts; an abbreviation such as OBC or SC alone does not verify.
 FULL_FORMS = {
@@ -104,20 +107,39 @@ def name_match(a: str | None, b: str | None) -> tuple[str, int]:
     if sorted(ta) == sorted(tb):
         return "MATCH", 100
     ja, jb = " ".join(ta), " ".join(tb)
-    score = round(max(fuzz.token_sort_ratio(ja, jb), fuzz.token_set_ratio(ja, jb)))
-    if sorted(ta) != sorted(tb):
-        score = min(score, 99)  # only identical names score 100
+    score = min(round(max(fuzz.token_sort_ratio(ja, jb), fuzz.token_set_ratio(ja, jb))), 99)  # only identical names score 100
+    short, long_ = sorted((ta, tb), key=len)
+    if len(short) < 2 or not _all_matched(short, long_):  # "Rahul Kumar" vs "RAHUL SHARMA" share one token only
+        return "MISMATCH", min(score, FUZZY_MIN - 1)
     return ("FUZZY_MATCH" if score >= FUZZY_MIN else "MISMATCH"), score
+
+
+def _all_matched(short: list[str], long_: list[str]) -> bool:
+    """Every token of the shorter name has its own near-equal token in the longer one."""
+    pool = list(long_)
+    for t in short:
+        best = max(pool, key=lambda x: fuzz.ratio(t, x), default=None)
+        if best is None or fuzz.ratio(t, best) < FUZZY_MIN:
+            return False
+        pool.remove(best)
+    return True
 
 
 def _father_vs(reg: list[str], ex: list[str], student: list[str]) -> tuple[str, int]:
     if not reg or not ex:
         return "MISSING", 0
     given = round(max(fuzz.ratio(reg[0], t) for t in ex))
-    if given >= 90 and all(t in student for t in reg[1:]):  # any extra registered token is just the student's surname
-        return "MATCH", given
+    if given >= 90:
+        rest = [t for t in ex if fuzz.ratio(reg[0], t) < 90]  # what the document adds after the given name
+        known = reg[1:] + student  # surname candidates: the father's own, or the student's
+        if rest and not any(fuzz.ratio(r, k) >= FUZZY_MIN for r in rest for k in known):
+            # "Suresh Patil" is not "SURESH KULKARNI". A father registered by his given name alone cannot be judged: the second word
+            # may be the grandfather's name, so an admin decides.
+            return ("FUZZY_MATCH" if len(reg) == 1 else "MISMATCH"), given
+        if all(t in student for t in reg[1:]):  # any extra registered token is just the student's surname
+            return "MATCH", given
     short, long_ = sorted((set(reg), set(ex)), key=len)
-    if short <= long_:  # "Mahesh" or "Mahesh Patil" inside "Mahesh Krishna Patil"
+    if short <= long_ and (len(short) > 1 or given >= 90):  # "Mahesh Patil" inside "Mahesh Krishna Patil"
         return "MATCH", 100
     status, score = name_match(" ".join(reg), " ".join(ex))
     return ("MATCH" if score >= 95 else status), score
@@ -206,9 +228,10 @@ def title_row(doc_key: str, ex: dict) -> dict:
     hits = title_slots(norm_title(f"{title} {ex.get('document_type_detected') or ''}"))
     if doc_key in hits:
         return _row("title", expected, title, "MATCH")
-    found = next((TITLES[k][0] for k in hits), None)
-    remark = f"Wrong document uploaded: expected {expected}, found {found}" if found else f"Wrong document uploaded: expected {expected}, the title reads '{title}'"
-    return _row("title", expected, title, "MISMATCH", remark=remark)
+    if not hits:  # a heading we do not know is not proof of a wrong file; the admin looks at it
+        return _row("title", expected, title, "FUZZY_MATCH", remark="Unrecognized heading — verify manually.")
+    found = next(TITLES[k][0] for k in hits)
+    return _row("title", expected, title, "MISMATCH", remark=f"Wrong document uploaded: expected {expected}, found {found}")
 
 
 def income_validity(ex: dict, today: date, flags: list[str]) -> dict:
@@ -228,8 +251,14 @@ def income_validity(ex: dict, today: date, flags: list[str]) -> dict:
 
 
 def parse_date(s: str | None) -> date | None:
+    """ISO, DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY and YYYY/MM/DD (Indian documents write day first)."""
+    text = (s or "").strip()
+    m = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
+    parts = (m[1], m[2], m[3]) if m else None
+    if parts is None and (m := re.fullmatch(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})", text)):
+        parts = (m[3], m[2], m[1])
     try:
-        return date.fromisoformat((s or "").strip())
+        return date(*map(int, parts)) if parts else None
     except ValueError:
         return None
 
@@ -280,7 +309,9 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     if doc_key != "ssc" and ("dob" in want or ex.get("extracted_dob")):
         got = parse_date(ex.get("extracted_dob"))
         status = "MISSING" if not ex.get("extracted_dob") else "MATCH" if got == student["dob"] else "MISMATCH"
-        rows.append(_row("dob", student["dob"], ex.get("extracted_dob"), status))
+        unreadable = ex.get("extracted_dob") and got is None
+        rows.append(_row("dob", student["dob"], ex.get("extracted_dob"), status,
+                         remark=f"The date of birth '{ex['extracted_dob']}' could not be read as a date; check it by hand." if unreadable else None))
 
     registered_board = student.get("ssc_board" if doc_key == "ssc" else "hsc_board")  # the two marksheets can come from different boards
     if "board" in want and registered_board:

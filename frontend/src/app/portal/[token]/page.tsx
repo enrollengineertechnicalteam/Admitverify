@@ -110,13 +110,16 @@ export default function PortalPage() {
                 </div>
               )}
               {msg?.text && <div className="mt-3"><Notice tone={msg.tone}>{msg.text}</Notice></div>}
+              {u?.locked ? (
+                <p className="mt-3 text-sm font-semibold text-stamp">Approved. This document is locked and cannot be replaced.</p>
+              ) : (
               <div className="mt-3">
                 <input
                   id={`file-${key}`}
                   type="file"
                   accept="application/pdf,image/jpeg,image/png"
                   className="sr-only"
-                  disabled={busy !== null}
+                  disabled={busy !== null || u?.locked}
                   onChange={(e) => {
                     upload(key, e.target.files?.[0]);
                     e.target.value = "";
@@ -134,6 +137,7 @@ export default function PortalPage() {
                   {busy === key ? "Checking the scan" : u?.admin_review_status === "REJECTED" ? "Re-upload Document" : u ? "Replace file" : "Choose file"}
                 </label>
               </div>
+              )}
             </li>
           );
         })}

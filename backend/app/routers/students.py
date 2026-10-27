@@ -282,7 +282,11 @@ async def bulk_register(
     except UnicodeDecodeError:
         raise HTTPException(422, "Save the file as CSV UTF-8 and upload it again.")
 
-    reader = csv.DictReader(io.StringIO(text))
+    try:  # Excel in some locales saves with ";" or tabs
+        dialect = csv.Sniffer().sniff(text.splitlines()[0] if text.strip() else "", delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
     if not reader.fieldnames:
         raise HTTPException(422, "The file is empty.")
     mapping = {h: HEADER_ALIASES.get(re.sub(r"[\s-]+", "_", (h or "").strip().lower())) for h in reader.fieldnames}
@@ -414,10 +418,10 @@ def student_detail(student_id: str, request: Request, actor: AppUser = Depends(c
 
 @router.patch("/{student_id}", response_model=StudentOut)
 def update_student(student_id: str, body: StudentIn, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
-    """Correct registration details. Allowed until the student submits documents."""
+    """Correct registration details. Allowed until the documents have been reviewed."""
     s = _load(db, student_id, actor)
-    if s.status not in (StudentStatus.invited, StudentStatus.link_opened, StudentStatus.uploading):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Details are locked after the student submits documents.")
+    if s.status in (StudentStatus.reviewed, StudentStatus.report_ready):  # open until the review is finished, so a rejected student can be corrected
+        raise HTTPException(status.HTTP_409_CONFLICT, "Details are locked once the documents have been reviewed.")
     if dup := _duplicates(db, body.email, body.mobile, exclude_id=s.id):
         raise HTTPException(status.HTTP_409_CONFLICT, dup)
     counsellor = _resolve_counsellor(db, actor, body.counsellor_id or s.counsellor_id)
