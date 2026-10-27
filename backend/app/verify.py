@@ -12,7 +12,12 @@ from datetime import date
 
 from rapidfuzz import fuzz
 
-HONORIFICS = {"KUMAR", "KUMARI", "SHRI", "SMT", "MR", "MS", "LATE"}
+# Prefixes and titles that are not part of the name, so "KUMARI ANUSHKA MAHESH JADHAV" and "Jadhav Anushka Mahesh" are the same person.
+# Includes the English and Marathi forms (कु. = KU/KUM/KUMARI, चि. = CHI, सौ. = SAU/SOW/SOU, श्री. = SHRI/SHREE).
+HONORIFICS = {
+    "KUMAR", "KUMARI", "KUM", "KU", "MISS", "MR", "MRS", "MS", "MASTER", "SHRI", "SHREE", "SHRIMATI", "SMT",
+    "SAU", "SOW", "SOU", "CHI", "LATE", "DR",
+}
 FUZZY_MIN = 85
 OK = ("MATCH", "FUZZY_MATCH")
 

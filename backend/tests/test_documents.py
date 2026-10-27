@@ -1013,3 +1013,43 @@ def test_the_title_is_extracted_and_asked_for_on_every_document(monkeypatch):
     # a title alone does not make a scan readable; a holder's name does
     assert vision.looks_unreadable(vision.ExtractedDoc(extracted_document_title="INCOME CERTIFICATE"))
     assert not vision.looks_unreadable(ex)
+
+
+# -- a prefix such as Kumari / Kumar is not part of the name --
+
+REGISTERED = "Jadhav Anushka Mahesh"
+
+
+@pytest.mark.parametrize("written", [
+    "KUMARI ANUSHKA MAHESH JADHAV", "Kumari Anushka Mahesh Jadhav", "KUMAR ANUSHKA MAHESH JADHAV", "KU. ANUSHKA MAHESH JADHAV",
+    "KUM. ANUSHKA MAHESH JADHAV", "KUMARI. ANUSHKA MAHESH JADHAV", "MISS ANUSHKA MAHESH JADHAV", "Miss. Anushka Mahesh Jadhav",
+    "CHI. SAU. ANUSHKA MAHESH JADHAV", "SMT. ANUSHKA MAHESH JADHAV", "SHRIMATI ANUSHKA MAHESH JADHAV", "ANUSHKA KUMARI MAHESH JADHAV",
+    "JADHAV ANUSHKA MAHESH", "Jadhav Anushka Mahesh",
+])
+def test_name_prefixes_do_not_matter(written):
+    assert verify.name_match(REGISTERED, written) == ("MATCH", 100)
+    assert verify.name_match(written, REGISTERED) == ("MATCH", 100)
+    assert verify.name_match("Kumari " + REGISTERED, written) == ("MATCH", 100)  # also when the admin typed the prefix
+
+
+def test_different_people_are_still_different():
+    assert verify.name_match(REGISTERED, "KUMARI PRIYA MAHESH PATIL")[0] == "MISMATCH"
+    assert verify.name_match(REGISTERED, "KUMARI")[0] == "MISSING"  # a prefix alone is not a name
+
+
+def test_a_prefix_never_changes_the_result_on_any_document():
+    facts = {**FACTS, "name": REGISTERED, "father_name": "Mahesh Jadhav"}
+
+    def ex(name):
+        return doc(extracted_student_name=name, extracted_father_name="SHRI MAHESH JADHAV", extracted_board_or_authority="Maharashtra State Board",
+                   extracted_dob="2008-03-14", extracted_marks_obtained=82.5, extracted_total_marks_or_percentage=82.5)
+
+    for slot in ("ssc", "hsc", "lc", "ncl", "domicile", "gap", "mht_cet", "defence"):
+        plain = run_slot(slot, ex("ANUSHKA MAHESH JADHAV"), facts)
+        prefixed = run_slot(slot, ex("KUMARI ANUSHKA MAHESH JADHAV"), facts)
+        assert [(r["field"], r["status"]) for r in prefixed["rows"]] == [(r["field"], r["status"]) for r in plain["rows"]], slot
+        assert status_of(prefixed, "name") == "MATCH" and prefixed["ok"] == plain["ok"], slot
+
+    # the same person on two documents, one with the prefix and one without, is not flagged
+    out = verify.run_rules(facts, {"ssc": ex("KUMARI ANUSHKA MAHESH JADHAV"), "lc": ex("JADHAV ANUSHKA MAHESH")}, TODAY)
+    assert out["lc"]["flags"] == [] and status_of(out["lc"], "cross_doc") == "MATCH"
