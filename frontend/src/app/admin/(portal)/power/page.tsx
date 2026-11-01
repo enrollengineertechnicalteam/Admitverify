@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "@/components/admin-shell";
 import { Button, Field, Input, Notice, PageHeader, Spinner } from "@/components/ui";
-import { ApiError, type Year } from "@/lib/api";
+import { ApiError, type RequirementItem, type Requirements, type Year } from "@/lib/api";
 
 /** Super Admin Power: the academic years that the registration form and the dashboard filter offer. */
 export default function SuperAdminPowerPage() {
@@ -15,6 +15,27 @@ export default function SuperAdminPowerPage() {
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+
+  const [reqs, setReqs] = useState<Requirements | null>(null);
+
+  const loadReqs = useCallback(() => call<Requirements>("/requirements").then(setReqs).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the requirements.")), [call]);
+  useEffect(() => {
+    loadReqs();
+  }, [loadReqs]);
+
+  async function setRequired(item: RequirementItem, required: boolean) {
+    setBusy(`req:${item.key}`);
+    setError(null);
+    setFlash(null);
+    try {
+      setReqs(await call<Requirements>("/requirements", { method: "PUT", json: { items: { [item.key]: required } } }));
+      setFlash(`${item.label} is now ${required ? "mandatory" : "optional"}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not reach the server.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   const load = useCallback(() => call<Year[]>("/admission-years").then(setYears).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the years.")), [call]);
   useEffect(() => {
@@ -124,6 +145,40 @@ export default function SuperAdminPowerPage() {
           </ul>
         )}
         <p className="border-t border-rule px-5 py-3 text-xs text-muted">A year with students, the current year, or a year with configured rules cannot be deleted.</p>
+      </section>
+
+      <section className="rounded-lg border border-rule bg-surface">
+        <h2 className="border-b border-rule px-5 py-3 font-semibold">Field &amp; Document Requirements</h2>
+        <p className="px-5 pt-3 text-sm text-muted">Choose what is mandatory when registering a student and which documents the student must upload. A change applies at once.</p>
+        {!reqs ? (
+          <div className="px-5">
+            <Spinner label="Loading requirements" />
+          </div>
+        ) : (
+          <div className="grid gap-x-6 gap-y-5 p-5 md:grid-cols-2">
+            {([["Registration fields", reqs.fields], ["Document checklist", reqs.documents]] as const).map(([title, items]) => (
+              <fieldset key={title} className="space-y-2">
+                <legend className="mb-1 text-sm font-semibold text-text">{title}</legend>
+                {items.map((it) => (
+                  <label key={it.key} className="flex items-center justify-between gap-3 rounded-md border border-rule px-3 py-2 text-sm">
+                    <span>{it.label}</span>
+                    <select
+                      aria-label={`${it.label}: mandatory or optional`}
+                      value={it.required ? "yes" : "no"}
+                      disabled={!!busy}
+                      onChange={(e) => setRequired(it, e.target.value === "yes")}
+                      className="rounded border border-rule-strong bg-surface px-2 py-1 text-sm font-semibold"
+                    >
+                      <option value="yes">Mandatory</option>
+                      <option value="no">Optional</option>
+                    </select>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        )}
+        <p className="border-t border-rule px-5 py-3 text-xs text-muted">Name, date of birth, boards, category and Gmail address are always required: they decide which documents are asked for and how they are checked.</p>
       </section>
 
       <form onSubmit={add} className="rounded-lg border border-rule bg-surface p-5" noValidate>

@@ -270,6 +270,16 @@ def _row(field: str, registered, extracted, status: str, score: int | None = Non
     }
 
 
+def _marks_gap(registered: float, mode: str, printed: float) -> tuple[float, bool]:
+    """(difference, converted) between the registered score and one printed on the marksheet, compared like for like.
+    A CGPA is compared with a CGPA, a percentage with a percentage; only a mixed pair is converted with CBSE's 9.5 factor."""
+    if mode == "cgpa":
+        return (abs(registered - printed), False) if printed <= 10 else (abs(registered * 9.5 - printed), True)
+    if printed <= 10 < registered:  # a CGPA printed beside a registered percentage
+        return abs(registered - printed * 9.5), True
+    return abs(registered - printed), False
+
+
 def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     """student: name, father_name, dob (date), ssc_board, hsc_board, category, ssc/hsc/cet/jee marks."""
     want = REQUIRED[doc_key]
@@ -279,14 +289,16 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
     rows.append(title_row(doc_key, ex))
     ex_name = ex.get("extracted_student_name")
     by_father = None
+    has_father = bool(name_tokens(student.get("father_name")))  # the father is optional at registration, then nothing is compared with him
     if doc_key == "income":
-        # The holder's name (in extracted_father_name or extracted_student_name) is checked against the father; the student's own name is not.
-        holders = [h for h in (ex.get("extracted_father_name"), ex_name) if name_tokens(h)]
-        best = max(((_father_vs(name_tokens(student["father_name"]), name_tokens(h), name_tokens(student["name"])), h) for h in holders),
-                   key=lambda c: (RANK[c[0][0]], c[0][1]), default=None)
-        fstatus, fscore = best[0] if best else ("MISSING", 0)
-        rows.append(_row("father", student["father_name"], best[1] if best else None, fstatus, fscore,
-                         "The name on the income certificate does not match the father's name." if fstatus == "MISMATCH" else None))
+        if has_father:
+            # The holder's name (in extracted_father_name or extracted_student_name) is checked against the father; the student's own name is not.
+            holders = [h for h in (ex.get("extracted_father_name"), ex_name) if name_tokens(h)]
+            best = max(((_father_vs(name_tokens(student["father_name"]), name_tokens(h), name_tokens(student["name"])), h) for h in holders),
+                       key=lambda c: (RANK[c[0][0]], c[0][1]), default=None)
+            fstatus, fscore = best[0] if best else ("MISSING", 0)
+            rows.append(_row("father", student["father_name"], best[1] if best else None, fstatus, fscore,
+                             "The name on the income certificate does not match the father's name." if fstatus == "MISMATCH" else None))
     else:
         status, score = name_match(student["name"], ex_name)
         remark = None
@@ -297,7 +309,7 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
                 (status, score), remark, by_father = cand, "Issued in the father's name.", cand
         rows.append(_row("name", student["name"], ex_name, status, score, remark))
 
-    if doc_key != "income" and doc_key in FATHER_CHECKED and (by_father or "father" in want or ex.get("extracted_father_name")):
+    if doc_key != "income" and has_father and doc_key in FATHER_CHECKED and (by_father or "father" in want or ex.get("extracted_father_name")):
         if by_father:
             fstatus, fscore = by_father
             shown = ex_name
@@ -335,13 +347,20 @@ def verify_document(student: dict, doc_key: str, ex: dict, today: date) -> dict:
                 remark += f" The document says {FULL_FORMS[said][0]}."
             rows.append(_row("category", expected, raw, "MISMATCH", scores[code], remark))
 
-    registered = {"hsc": [student["hsc_total_marks"]], "mht_cet": [student["cet_marks"]], "jee": [student["jee_marks"]]}.get(doc_key, [])
+    registered = {"hsc": [student.get("hsc_total_marks")], "mht_cet": [student.get("cet_marks")], "jee": [student.get("jee_marks")]}.get(doc_key, [])
     registered = [m for m in registered if m is not None]
-    if "marks" in want and registered:  # a CET/JEE score is only compared when the admin registered one
+    if "marks" in want and registered:  # an HSC, CET or JEE score is only compared when the admin registered one
+        mode = (student.get("hsc_score_mode") or "percentage") if doc_key == "hsc" else "percentage"
         found = [m for m in (ex.get("extracted_marks_obtained"), ex.get("extracted_total_marks_or_percentage")) if m is not None]
-        gap = min((abs(r - m) for r in registered for m in found), default=None)
-        status = "MISSING" if gap is None else "MATCH" if gap <= 0.01 else "FUZZY_MATCH" if gap <= 0.5 else "MISMATCH"
-        rows.append(_row("marks", " / ".join(f"{r:g}" for r in registered), " / ".join(f"{m:g}" for m in found), status))
+        best = min(((_marks_gap(r, mode, m) for r in registered for m in found)), default=None, key=lambda g: g[0])
+        if best is None:
+            status = "MISSING"
+        elif best[1]:  # one side is a CGPA, the other a percentage: the 9.5 factor is only an approximation
+            status = "FUZZY_MATCH" if best[0] <= 1.0 else "MISMATCH"
+        else:
+            status = "MATCH" if best[0] <= 0.01 else "FUZZY_MATCH" if best[0] <= 0.5 else "MISMATCH"
+        unit = " CGPA" if mode == "cgpa" else ""
+        rows.append(_row("marks", " / ".join(f"{r:g}{unit}" for r in registered), " / ".join(f"{m:g}" for m in found), status))
 
     issued = parse_date(ex.get("issue_date"))
     if ex.get("issue_date"):

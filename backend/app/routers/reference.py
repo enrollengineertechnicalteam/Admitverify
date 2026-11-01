@@ -8,10 +8,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from .. import requirements
 from ..audit import audit
+from ..documents import LABELS
 from ..db import get_db
 from ..deps import current_user, require_super_admin
-from ..models import AdmissionYear, AppUser, AuditLog, Category, CategoryRequirement, DocumentType, RegistrationCounter, Rule, Student
+from ..models import AdmissionYear, AppUser, AuditLog, Category, CategoryRequirement, DocumentType, FieldRequirement, RegistrationCounter, Rule, Student
 from ..schemas import AuditOut, CategoryOut, YearIn, YearOut
 
 router = APIRouter(tags=["reference"])
@@ -19,6 +21,52 @@ router = APIRouter(tags=["reference"])
 
 def _year_out(y: AdmissionYear, students: int) -> YearOut:
     return YearOut(id=y.id, label=y.label, start_year=y.start_year, is_active=y.is_active, student_count=students)
+
+
+class RequirementItem(BaseModel):
+    key: str
+    label: str
+    required: bool
+    default: bool
+
+
+class RequirementsOut(BaseModel):
+    fields: list[RequirementItem]
+    documents: list[RequirementItem]
+
+
+class RequirementsIn(BaseModel):
+    items: dict[str, bool]
+
+
+def _requirements(db: Session) -> RequirementsOut:
+    ov = requirements.overrides(db)
+    return RequirementsOut(
+        fields=[RequirementItem(key=k, label=label, required=ov.get(k, default), default=default) for k, (label, default, _) in requirements.FIELDS.items()],
+        documents=[RequirementItem(key=f"doc.{k}", label=LABELS[k], required=ov.get(f"doc.{k}", default), default=default) for k, default in requirements.DOCS.items()],
+    )
+
+
+@router.get("/requirements", response_model=RequirementsOut)
+def get_requirements(_: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    """Which registration fields and document slots are mandatory. Everyone signed in reads it (the form needs it)."""
+    return _requirements(db)
+
+
+@router.put("/requirements", response_model=RequirementsOut)
+def set_requirements(body: RequirementsIn, request: Request, actor: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
+    if bad := [k for k in body.items if not requirements.valid_key(k)]:
+        raise HTTPException(422, {"items": f"Unknown field or document: {', '.join(bad)}."})
+    rows = {r.key: r for r in db.execute(select(FieldRequirement)).scalars()}
+    for key, required in body.items.items():
+        if key in rows:
+            rows[key].required = required
+        else:
+            db.add(FieldRequirement(key=key, required=required))
+    audit(db, request, action="requirements.updated", actor_type="user", actor_id=actor.id, entity="requirements", detail=body.items)
+    db.commit()
+    requirements.forget(db)
+    return _requirements(db)
 
 
 @router.get("/admission-years", response_model=list[YearOut])

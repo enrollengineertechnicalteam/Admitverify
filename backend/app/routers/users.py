@@ -58,11 +58,6 @@ def update_user(user_id: str, body: UserPatchIn, request: Request, actor: AppUse
         user.is_active = body.is_active
         user.session_epoch += 1
         changes["is_active"] = body.is_active
-    if body.reset_2fa:
-        user.totp_secret = None
-        user.totp_confirmed = False
-        user.session_epoch += 1
-        changes["reset_2fa"] = True
     if body.password:
         if problem := password_problem(body.password):
             raise HTTPException(422, {"password": problem})

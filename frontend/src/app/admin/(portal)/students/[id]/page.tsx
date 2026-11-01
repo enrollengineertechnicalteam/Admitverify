@@ -149,6 +149,7 @@ export default function StudentPage() {
               <div className="p-5">
                 <StudentForm
                   showYear={false}
+                  counsellorName={s.counsellor.name}
                   initial={valuesFromStudent(s)}
                   submitLabel="Save changes"
                   onSubmit={async (v) => {

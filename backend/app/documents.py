@@ -8,11 +8,12 @@ from pathlib import Path
 import pymupdf
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from .config import get_settings
 from .models import Student, StudentStatus, Upload
 from .precheck import RENDER_DPI
+from .requirements import overrides
 from .schemas import DocOut, SlotOut
 from .services import set_status
 
@@ -56,7 +57,9 @@ def checklist(s: Student) -> list[tuple[str, str, bool]]:
         slots.append(("defence", True))
     if s.pwd_quota:
         slots.append(("pwd", True))
-    return [(k, LABELS[k], required) for k, required in slots]
+    db = object_session(s)
+    ov = overrides(db) if db is not None else {}
+    return [(k, LABELS[k], ov.get(f"doc.{k}", required)) for k, required in slots]
 
 
 def current_uploads(db: Session, student_id: str) -> list[Upload]:

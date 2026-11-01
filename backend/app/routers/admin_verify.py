@@ -134,7 +134,7 @@ def verify_rules(student_id: str, request: Request, upload_id: str | None = None
     results = verify.run_rules(
         {
             "name": s.name, "father_name": s.father_name, "dob": s.dob, "ssc_board": s.ssc_board, "hsc_board": s.hsc_board, "category": s.caste_category,
-            "ssc_total_marks": s.ssc_total_marks, "hsc_total_marks": s.hsc_total_marks, "cet_marks": s.cet_marks, "jee_marks": s.jee_marks,
+            "ssc_total_marks": s.ssc_total_marks, "hsc_total_marks": s.hsc_total_marks, "hsc_score_mode": s.hsc_score_mode, "cet_marks": s.cet_marks, "jee_marks": s.jee_marks,
         },
         docs,
     )

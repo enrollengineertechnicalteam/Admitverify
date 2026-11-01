@@ -50,23 +50,30 @@ def test_list_filters_search_and_counts(admin):
 
 def test_counsellor_sees_only_assigned(admin):
     asha = admin.post("/api/v1/users", json={"name": "Asha", "email": "asha@example.org", "password": "Counsel0rPass"}).json()
-    admin.post("/api/v1/users", json={"name": "Vikram", "email": "vik@example.org", "password": "Counsel0rPass"})
-    mine = admin.post("/api/v1/students", json={**STUDENT, "counsellor_id": asha["id"]}).json()
     other = admin.post("/api/v1/students", json={**STUDENT, "email": "o@gmail.com", "mobile": "9000000002"}).json()
 
     c = make_client()
     sign_in(c, "asha@example.org", "Counsel0rPass")
-    listed = c.get("/api/v1/students").json()
-    assert [s["id"] for s in listed["items"]] == [mine["id"]]
+    mine = c.post("/api/v1/students", json={**STUDENT, "email": "n@gmail.com", "mobile": "9000000003"}).json()
+    assert [s["id"] for s in c.get("/api/v1/students").json()["items"]] == [mine["id"]]
     assert c.get(f"/api/v1/students/{other['id']}").status_code == 404
     assert c.post(f"/api/v1/students/{other['id']}/invite").status_code == 404
+    assert mine["counsellor"]["id"] == asha["id"]
 
-    # Counsellor registering defaults to self and cannot assign elsewhere.
-    own = c.post("/api/v1/students", json={**STUDENT, "email": "n@gmail.com", "mobile": "9000000003"}).json()
+
+def test_counsellor_is_always_the_person_who_registers(admin):
+    boss = admin.get("/api/v1/auth/admin/me").json()
+    asha = admin.post("/api/v1/users", json={"name": "Asha", "email": "asha@example.org", "password": "Counsel0rPass"}).json()
+    # A super admin who names someone else is still the counsellor: the field is not a choice any more.
+    s = admin.post("/api/v1/students", json={**STUDENT, "counsellor_id": asha["id"]}).json()
+    assert s["counsellor"]["id"] == boss["id"]
+    c = make_client()
+    sign_in(c, "asha@example.org", "Counsel0rPass")
+    own = c.post("/api/v1/students", json={**STUDENT, "email": "m@gmail.com", "mobile": "9000000004", "counsellor_id": boss["id"]}).json()
     assert own["counsellor"]["id"] == asha["id"]
-    vik_id = next(u["id"] for u in admin.get("/api/v1/users").json() if u["name"] == "Vikram")
-    r = c.post("/api/v1/students", json={**STUDENT, "email": "m@gmail.com", "mobile": "9000000004", "counsellor_id": vik_id})
-    assert r.status_code == 403
+    # Editing does not hand the student over to whoever edits.
+    r = admin.patch(f"/api/v1/students/{own['id']}", json={**STUDENT, "email": "m@gmail.com", "mobile": "9000000004"})
+    assert r.status_code == 200 and r.json()["counsellor"]["id"] == asha["id"]
 
 
 def test_edit_details_checks_duplicates(admin):

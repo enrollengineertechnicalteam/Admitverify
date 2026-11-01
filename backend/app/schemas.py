@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -45,27 +47,18 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
-class LoginOut(BaseModel):
-    stage: str  # "2fa" | "2fa_setup"
-    challenge: str
-    otpauth_uri: str | None = None
-    secret: str | None = None
-
-
-class TwoFactorIn(BaseModel):
-    challenge: str
-    code: str = Field(min_length=6, max_length=8)
-
-
 class UserOut(ORM):
     id: str
     role: Role
     name: str
     email: str
     is_active: bool
-    totp_confirmed: bool
     last_login_at: datetime | None
     created_at: datetime
+
+
+class LoginOut(UserOut):
+    mfa_required: bool = False  # sign-in is a single step; kept so clients can tell
 
 
 class UserCreateIn(BaseModel):
@@ -78,7 +71,6 @@ class UserCreateIn(BaseModel):
 class UserPatchIn(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     is_active: bool | None = None
-    reset_2fa: bool = False
     password: str | None = Field(default=None, min_length=10, max_length=200)
 
 
@@ -89,6 +81,17 @@ class CounsellorRef(ORM):
 
 # ── students ──
 GMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@gmail\.com$")
+
+def check_score(v: float | None, mode: str) -> float | None:
+    """Percentage: 0-100. CGPA: 0-10. Either way at most 2 decimal places (92.17, 9.74)."""
+    if v is None:
+        return None
+    top, name = (10, "CGPA") if mode == "cgpa" else (100, "Percentage")
+    d = Decimal(repr(float(v))) if math.isfinite(v) else None
+    if d is None or not 0 <= d <= top or d.as_tuple().exponent < -2:
+        raise ValueError(f"{name} must be between 0 and {top} with up to 2 decimal places")
+    return v
+
 
 def _key(v: str) -> str:
     return re.sub(r"\s+", "", v).lower()
@@ -117,7 +120,7 @@ HSC_ALIASES = {"icse": "ICSE / ISC", "isc": "ICSE / ISC", "ib/igcse": "IB", "igc
 
 class StudentIn(BaseModel):
     student_name_ssc: str
-    father_name: str
+    father_name: str | None = None
     dob: date
     ssc_board: Literal["Maharashtra State Board", "CBSE", "ICSE / CISCE", "IB / IGCSE", "NIOS", "Other State Board"]
     hsc_board: Literal["Maharashtra State Board", "CBSE", "ICSE / ISC", "IB", "NIOS", "Other State Board"]
@@ -126,12 +129,28 @@ class StudentIn(BaseModel):
     pwd_quota: bool = False
     email: str
     mobile: str | None = None
-    ssc_total_marks: float = Field(ge=0)
-    hsc_total_marks: float = Field(ge=0)
-    cet_marks: float | None = Field(default=None, ge=0)
-    jee_marks: float | None = Field(default=None, ge=0)
+    ssc_score_mode: Literal["percentage", "cgpa"] = "percentage"
+    ssc_total_marks: float | None = None  # a percentage (0-100) or a CGPA (0-10), at most 2 decimals; may be left out
+    hsc_score_mode: Literal["percentage", "cgpa"] = "percentage"
+    hsc_total_marks: float | None = None
+    cet_marks: float | None = None  # entrance percentiles are percentages
+    jee_marks: float | None = None
     year_id: int | None = None
-    counsellor_id: str | None = None
+    counsellor_id: str | None = None  # ignored: a student always belongs to whoever registered them
+
+    @field_validator("ssc_score_mode", "hsc_score_mode", mode="before")
+    @classmethod
+    def _mode(cls, v):
+        if v in (None, ""):
+            return "percentage"
+        k = str(v).strip().lower()
+        return {"%": "percentage", "percent": "percentage", "percentage": "percentage", "cgpa": "cgpa"}.get(k, k)
+
+    @field_validator("ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks")
+    @classmethod
+    def _score(cls, v: float | None, info) -> float | None:
+        mode = info.data.get(info.field_name.split("_")[0] + "_score_mode", "percentage")  # ssc_ / hsc_; cet and jee fall back to percentage
+        return check_score(v, "cgpa" if mode == "cgpa" and info.field_name.startswith(("ssc", "hsc")) else "percentage")
 
     @field_validator("category", mode="before")
     @classmethod
@@ -145,10 +164,15 @@ class StudentIn(BaseModel):
         hsc = info.field_name == "hsc_board"
         return _alias(v, {**BOARD_ALIASES, **HSC_ALIASES} if hsc else BOARD_ALIASES, BOARD_VALUES)
 
-    @field_validator("student_name_ssc", "father_name")
+    @field_validator("student_name_ssc")
     @classmethod
     def _name(cls, v: str) -> str:
         return normalise_name(v)
+
+    @field_validator("father_name")
+    @classmethod
+    def _father(cls, v: str | None) -> str | None:
+        return normalise_name(v) if v and v.strip() else None  # blank is fine here; the Super Admin's switch decides whether it is allowed
 
     @field_validator("mobile")
     @classmethod
@@ -183,6 +207,8 @@ class StudentOut(BaseModel):
     hsc_board: str | None = None
     defence_quota: bool = False
     pwd_quota: bool = False
+    ssc_score_mode: str = "percentage"
+    hsc_score_mode: str = "percentage"
     ssc_total_marks: float | None = None
     hsc_total_marks: float | None = None
     cet_marks: float | None = None

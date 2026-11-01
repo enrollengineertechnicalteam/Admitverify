@@ -1,21 +1,14 @@
-import pyotp
-
 from .conftest import make_client, sign_in
 
 
-def test_sign_in_enrols_2fa_then_requires_it(client):
-    secret = sign_in(client, "boss@example.org", "Sup3rSecret!pw")
-    me = client.get("/api/v1/auth/admin/me")
-    assert me.status_code == 200 and me.json()["role"] == "super_admin" and me.json()["totp_confirmed"]
-
-    # Second sign-in asks for the code, no new secret.
-    c2 = make_client()
-    r = c2.post("/api/v1/auth/admin/login", json={"email": "boss@example.org", "password": "Sup3rSecret!pw"})
-    assert r.json()["stage"] == "2fa" and r.json()["secret"] is None
-    bad = c2.post("/api/v1/auth/admin/2fa", json={"challenge": r.json()["challenge"], "code": "000000"})
-    assert bad.status_code == 401
-    ok = c2.post("/api/v1/auth/admin/2fa", json={"challenge": r.json()["challenge"], "code": pyotp.TOTP(secret).now()})
-    assert ok.status_code == 200
+def test_email_and_password_sign_in_immediately_without_2fa(client):
+    r = client.post("/api/v1/auth/admin/login", json={"email": "boss@example.org", "password": "Sup3rSecret!pw"})
+    assert r.status_code == 200 and "set-cookie" in r.headers
+    body = r.json()
+    assert body["mfa_required"] is False and body["role"] == "super_admin" and body["email"] == "boss@example.org"
+    assert not {"challenge", "secret", "otpauth_uri", "stage"} & set(body)  # no authenticator enrolment either
+    assert client.get("/api/v1/auth/admin/me").status_code == 200  # the cookie from that one call is a full session
+    assert client.post("/api/v1/auth/admin/2fa", json={"challenge": "x", "code": "123456"}).status_code in (404, 405)  # the step is gone
 
 
 def test_wrong_password_and_unknown_email_look_the_same(client):
@@ -75,12 +68,10 @@ def test_weak_password_rejected(admin):
 
 def test_change_password_keeps_this_session_only(admin):
     other = make_client()
-    sign_in_again = other.post("/api/v1/auth/admin/login", json={"email": "boss@example.org", "password": "Sup3rSecret!pw"})
-    assert sign_in_again.status_code == 200
+    assert other.post("/api/v1/auth/admin/login", json={"email": "boss@example.org", "password": "Sup3rSecret!pw"}).status_code == 200
     r = admin.post("/api/v1/auth/admin/password", json={"current_password": "wrong", "new_password": "N3wPassword!x"})
     assert r.status_code == 400
     r = admin.post("/api/v1/auth/admin/password", json={"current_password": "Sup3rSecret!pw", "new_password": "N3wPassword!x"})
     assert r.status_code == 204
     assert admin.get("/api/v1/auth/admin/me").status_code == 200
-    old = other.post("/api/v1/auth/admin/2fa", json={"challenge": sign_in_again.json()["challenge"], "code": "123456"})
-    assert old.status_code == 401
+    assert other.get("/api/v1/auth/admin/me").status_code == 401  # the other device was signed out by the password change

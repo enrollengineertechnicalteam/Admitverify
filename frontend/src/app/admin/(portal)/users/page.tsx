@@ -112,17 +112,12 @@ export default function UsersPage() {
                   <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
                     <span className="rounded bg-ink-soft px-1.5 py-0.5 font-semibold text-ink">{u.role === "super_admin" ? "Super admin" : "Counsellor"}</span>
                     {!u.is_active && <span className="rounded bg-seal-soft px-1.5 py-0.5 font-semibold text-seal">Deactivated</span>}
-                    {u.is_active && !u.totp_confirmed && <span className="rounded bg-amber-soft px-1.5 py-0.5 font-semibold text-amber">Hasn’t signed in yet</span>}
+                    {u.is_active && !u.last_login_at && <span className="rounded bg-amber-soft px-1.5 py-0.5 font-semibold text-amber">Hasn’t signed in yet</span>}
                     <span className="px-1.5 py-0.5 text-muted">Last sign-in {fmtDateTime(u.last_login_at)}</span>
                   </div>
                 </div>
                 {u.id !== me.id && (
                   <div className="flex gap-2">
-                    {u.totp_confirmed && u.is_active && (
-                      <Button variant="ghost" busy={busy === u.id} onClick={() => patch(u, { reset_2fa: true }, `${u.name} will set up their authenticator app again at next sign-in.`)}>
-                        Reset 2FA
-                      </Button>
-                    )}
                     <Button
                       variant={u.is_active ? "danger" : "secondary"}
                       busy={busy === u.id}

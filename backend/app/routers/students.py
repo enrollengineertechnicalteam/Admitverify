@@ -36,6 +36,7 @@ from ..models import (
     Student,
     StudentStatus,
 )
+from ..requirements import missing_fields
 from ..schemas import (
     AuditOut,
     BulkResult,
@@ -114,11 +115,18 @@ def _load(db: Session, student_id: str, actor: AppUser) -> Student:
     return s
 
 
+def _require(db: Session, d: StudentIn) -> None:
+    """422 for every registration field the Super Admin has made mandatory and the form left blank."""
+    if missing := missing_fields(db, d.model_dump()):
+        raise HTTPException(422, missing)
+
+
 def _fields(d: StudentIn) -> dict:
     """Registration form -> Student columns (the SSC-marksheet name is stored as `name`)."""
     return dict(
         name=d.student_name_ssc, father_name=d.father_name, dob=d.dob, ssc_board=d.ssc_board, hsc_board=d.hsc_board, caste_category=d.category,
         defence_quota=d.defence_quota, pwd_quota=d.pwd_quota, email=d.email, mobile=d.mobile,
+        ssc_score_mode=d.ssc_score_mode, hsc_score_mode=d.hsc_score_mode,
         ssc_total_marks=d.ssc_total_marks, hsc_total_marks=d.hsc_total_marks, cet_marks=d.cet_marks, jee_marks=d.jee_marks,
     )
 
@@ -218,10 +226,10 @@ def register_student(
     db: Session = Depends(get_db),
 ):
     year = _resolve_year(db, body.year_id)
-    counsellor = _resolve_counsellor(db, actor, body.counsellor_id)
+    _require(db, body)
     if dup := _duplicates(db, body.email, body.mobile):
         raise HTTPException(status.HTTP_409_CONFLICT, dup)
-    s = _create(db, body, year, counsellor, actor)
+    s = _create(db, body, year, actor, actor)  # always assigned to the person who registers the student
     audit(db, request, action="student.registered", actor_type="user", actor_id=actor.id, entity="student",
           entity_id=s.id, detail={"registration_id": s.registration_id})
     inv = issue_invite(db, request, background, s, actor)
@@ -235,9 +243,9 @@ def register_student(
 
 CSV_COLUMNS = [
     "student_name_ssc", "father_name", "dob", "ssc_board", "hsc_board", "category", "defence_quota", "pwd_quota", "email", "mobile",
-    "ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks", "counsellor_email", "admission_year",
+    "ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks", "counsellor_email", "admission_year", "ssc_score_mode", "hsc_score_mode",
 ]
-REQUIRED_COLUMNS = {"student_name_ssc", "father_name", "dob", "ssc_board", "hsc_board", "category", "email", "ssc_total_marks", "hsc_total_marks"}
+REQUIRED_COLUMNS = {"student_name_ssc", "father_name", "dob", "ssc_board", "hsc_board", "category", "email"}  # marks are optional unless the Super Admin requires them
 HEADER_ALIASES = {
     "name": "student_name_ssc", "full_name": "student_name_ssc", "student_name": "student_name_ssc",
     "date_of_birth": "dob", "email_id": "email", "e-mail": "email", "mobile_number": "mobile", "phone": "mobile",
@@ -261,7 +269,7 @@ def _parse_date(value: str) -> date:
 @router.get("/bulk/template", response_class=PlainTextResponse)
 def bulk_template(_: AppUser = Depends(current_user)):
     sample = (",".join(CSV_COLUMNS) + "\n"
-              "Rahul Suresh Patil,Suresh Patil,14-03-2008,Maharashtra State Board,Maharashtra State Board,General,no,no,rahul.patil@gmail.com,9876543210,88.4,82.5,,,,2026-27\n")
+              "Rahul Suresh Patil,Suresh Patil,14-03-2008,Maharashtra State Board,Maharashtra State Board,General,no,no,rahul.patil@gmail.com,9876543210,88.4,82.5,,,,2026-27,percentage,percentage\n")
     return PlainTextResponse(sample, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="students-template.csv"'})
 
 
@@ -329,6 +337,8 @@ async def bulk_register(
         except ValidationError as e:
             for err in e.errors():
                 errors.setdefault(str(err["loc"][0]), err["msg"].removeprefix("Value error, "))
+        if data is not None:
+            errors.update(missing_fields(db, data.model_dump()))
         if errors:
             data = None
 
@@ -422,17 +432,14 @@ def update_student(student_id: str, body: StudentIn, request: Request, actor: Ap
     s = _load(db, student_id, actor)
     if s.status in (StudentStatus.reviewed, StudentStatus.report_ready):  # open until the review is finished, so a rejected student can be corrected
         raise HTTPException(status.HTTP_409_CONFLICT, "Details are locked once the documents have been reviewed.")
+    _require(db, body)
     if dup := _duplicates(db, body.email, body.mobile, exclude_id=s.id):
         raise HTTPException(status.HTTP_409_CONFLICT, dup)
-    counsellor = _resolve_counsellor(db, actor, body.counsellor_id or s.counsellor_id)
     changed = {}
     for field, new in _fields(body).items():
         if getattr(s, field) != new:
             changed[field] = f"…{new[-4:]}" if field == "mobile" and new else str(new)
             setattr(s, field, new)
-    if counsellor.id != s.counsellor_id:
-        s.counsellor_id, s.counsellor = counsellor.id, counsellor
-        changed["counsellor"] = counsellor.name
     if changed:
         audit(db, request, action="student.updated", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id, detail=changed)
     db.commit()

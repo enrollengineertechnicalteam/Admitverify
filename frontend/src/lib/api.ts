@@ -17,10 +17,11 @@ export interface User {
   name: string;
   email: string;
   is_active: boolean;
-  totp_confirmed: boolean;
   last_login_at: string | null;
   created_at: string;
 }
+
+export type ScoreMode = "percentage" | "cgpa";
 
 export interface Student {
   id: string;
@@ -36,6 +37,8 @@ export interface Student {
   hsc_board: string | null;
   defence_quota: boolean;
   pwd_quota: boolean;
+  ssc_score_mode: ScoreMode;
+  hsc_score_mode: ScoreMode;
   ssc_total_marks: number | null;
   hsc_total_marks: number | null;
   cet_marks: number | null;
@@ -113,6 +116,18 @@ export interface BulkResult {
   valid_rows: number;
   created: number;
   rows: BulkRow[];
+}
+
+export interface RequirementItem {
+  key: string;
+  label: string;
+  required: boolean;
+  default: boolean;
+}
+
+export interface Requirements {
+  fields: RequirementItem[];
+  documents: RequirementItem[];
 }
 
 export interface Year {

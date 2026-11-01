@@ -267,7 +267,9 @@ class Student(Base):
     caste_category: Mapped[str | None] = mapped_column(String(16))  # General | SEBC | SBC | VJ | NT | NT-B | NT-C | NT-D | VJNT | OBC | SC | ST | EWS
     defence_quota: Mapped[bool] = mapped_column(Boolean, default=False)
     pwd_quota: Mapped[bool] = mapped_column(Boolean, default=False)
-    ssc_total_marks: Mapped[float | None] = mapped_column(Float)
+    ssc_score_mode: Mapped[str] = mapped_column(String(12), default="percentage", server_default="percentage")  # percentage | cgpa
+    hsc_score_mode: Mapped[str] = mapped_column(String(12), default="percentage", server_default="percentage")
+    ssc_total_marks: Mapped[float | None] = mapped_column(Float)  # a percentage (0-100) or a CGPA (0-10), per ssc_score_mode
     hsc_total_marks: Mapped[float | None] = mapped_column(Float)
     cet_marks: Mapped[float | None] = mapped_column(Float)
     jee_marks: Mapped[float | None] = mapped_column(Float)
@@ -421,6 +423,16 @@ class Notification(Base):
     payload_json: Mapped[dict | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
     read_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class FieldRequirement(Base):
+    """Super Admin switches: is a registration field (`father_name`, `ssc_total_marks`, ...) or a document slot (`doc.ssc`) mandatory?
+    A missing row means the built-in default (see app/requirements.py)."""
+
+    __tablename__ = "field_requirement"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    required: Mapped[bool] = mapped_column(Boolean)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class AuditLog(Base):

@@ -216,7 +216,7 @@ def seed(db: Session) -> None:
     email = s.superadmin_email.lower()
     if not db.execute(select(AppUser).where(AppUser.email == email)).scalar_one_or_none():
         db.add(AppUser(role=Role.super_admin, name=s.superadmin_name, email=email, password_hash=hash_password(s.superadmin_password)))
-        print(f"Created super admin {email} — sign in and enrol 2FA, then change the password.")
+        print(f"Created super admin {email} — sign in, then change the password.")
 
     db.commit()
 

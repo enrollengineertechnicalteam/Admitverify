@@ -505,3 +505,194 @@ def test_admin_downloads_are_audited(admin):
         rows = db.execute(select(AuditLog.action, AuditLog.entity_id, AuditLog.detail_json).where(AuditLog.action.like("document.downloaded%"))).all()
     assert sorted(r[0] for r in rows) == ["document.downloaded", "document.downloaded_all"] and all(r[1] == s["id"] for r in rows)
     assert next(r for r in rows if r[0] == "document.downloaded")[2]["upload_id"] == up_id
+
+
+# ═══════════════ Batch 3: no 2FA, locked counsellor, optional fields, score ranges ═══════════════
+
+from .conftest import sign_in
+from .test_documents import FACTS, fields
+
+_n3 = [0]
+
+
+def _student(**over):
+    """A registration body with a fresh email and mobile each time."""
+    _n3[0] += 1
+    return {**STUDENT, "email": f"b3_{_n3[0]}@gmail.com", "mobile": f"91000{_n3[0]:05d}", **over}
+
+
+def _counsellor(admin, email="asha@example.org"):
+    admin.post("/api/v1/users", json={"name": "Asha", "email": email, "password": "Counsel0rPass", "role": "counsellor"})
+    c = make_client()
+    sign_in(c, email, "Counsel0rPass")
+    return c
+
+
+# ── marks are optional by default ──
+
+def test_blank_marks_are_accepted_by_default(admin):
+    r = admin.post("/api/v1/students", json=_student(ssc_total_marks=None, hsc_total_marks=None))
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["ssc_total_marks"] is None and body["hsc_total_marks"] is None
+    assert body["ssc_score_mode"] == body["hsc_score_mode"] == "percentage"
+    no_keys = {k: v for k, v in _student().items() if k not in ("ssc_total_marks", "hsc_total_marks")}
+    assert admin.post("/api/v1/students", json=no_keys).status_code == 201  # the keys can be left out altogether
+
+
+def test_hsc_marks_row_only_exists_when_marks_were_registered():
+    ex = doc(extracted_student_name="RAHUL SURESH PATIL", extracted_board_or_authority="Maharashtra State Board", extracted_total_marks_or_percentage=82.5)
+    assert "marks" in fields(run_slot("hsc", ex, FACTS))
+    assert "marks" not in fields(run_slot("hsc", ex, {**FACTS, "hsc_total_marks": None}))
+
+
+# ── Super Admin switches ──
+
+def test_super_admin_flips_a_field_between_mandatory_and_optional(admin):
+    got = admin.get("/api/v1/requirements").json()
+    assert {f["key"]: f["required"] for f in got["fields"]}["ssc_total_marks"] is False
+    assert {f["key"]: f["required"] for f in got["fields"]}["father_name"] is True
+
+    r = admin.put("/api/v1/requirements", json={"items": {"ssc_total_marks": True, "hsc_total_marks": True}})
+    assert r.status_code == 200 and {f["key"]: f["required"] for f in r.json()["fields"]}["ssc_total_marks"] is True
+    blank = admin.post("/api/v1/students", json=_student(ssc_total_marks=None, hsc_total_marks=None))
+    assert blank.status_code == 422 and set(blank.json()["detail"]) == {"ssc_total_marks", "hsc_total_marks"}
+    assert admin.post("/api/v1/students", json=_student(ssc_total_marks=88.4, hsc_total_marks=82.5)).status_code == 201
+
+    admin.put("/api/v1/requirements", json={"items": {"ssc_total_marks": False, "hsc_total_marks": False}})
+    assert admin.post("/api/v1/students", json=_student(ssc_total_marks=None, hsc_total_marks=None)).status_code == 201
+
+
+def test_father_name_can_be_made_optional_and_nothing_is_compared_with_him(admin):
+    assert admin.post("/api/v1/students", json=_student(father_name=None)).status_code == 422
+    admin.put("/api/v1/requirements", json={"items": {"father_name": False}})
+    r = admin.post("/api/v1/students", json=_student(father_name=""))
+    assert r.status_code == 201 and r.json()["father_name"] is None
+    facts = {**FACTS, "father_name": None}
+    lc = run_slot("lc", doc(extracted_student_name="RAHUL SURESH PATIL", extracted_father_name="SOMEONE ELSE", extracted_dob="2008-03-14"), facts)
+    assert "father" not in fields(lc) and lc["ok"]
+    income = run_slot("income", doc(extracted_father_name="SOMEONE ELSE", valid_till_date="2027-03-31"), facts)
+    assert "father" not in fields(income)
+
+
+def test_mandatory_fields_apply_to_edits_and_csv_rows_too(admin):
+    s = admin.post("/api/v1/students", json=_student()).json()
+    admin.put("/api/v1/requirements", json={"items": {"cet_marks": True}})
+    r = admin.patch(f"/api/v1/students/{s['id']}", json={**_student(email=s["email"], mobile=s["mobile"]), "cet_marks": None})
+    assert r.status_code == 422 and "cet_marks" in r.json()["detail"]
+    head = "student_name_ssc,father_name,dob,ssc_board,hsc_board,category,email"
+    row = "Anita Rao,Ramesh Rao,01-06-2008,CBSE,CBSE,General,csvreq@gmail.com"
+    out = admin.post("/api/v1/students/bulk", files={"file": ("s.csv", f"{head}\n{row}\n".encode(), "text/csv")}).json()
+    assert out["valid_rows"] == 0 and "cet_marks" in out["rows"][0]["errors"]
+
+
+def test_document_slots_can_be_switched_too(admin):
+    _, token = portal_token(admin)
+    slots = lambda: {x["key"]: x["required"] for x in make_client().get(f"/api/v1/portal/{token}").json()["slots"]}
+    assert slots()["ssc"] is True and slots()["gap"] is False
+    r = admin.put("/api/v1/requirements", json={"items": {"doc.ssc": False, "doc.gap": True}})
+    assert r.status_code == 200
+    assert slots()["ssc"] is False and slots()["gap"] is True
+    docs = {d["key"]: d["required"] for d in r.json()["documents"]}
+    assert docs["doc.ssc"] is False and docs["doc.gap"] is True
+
+
+def test_only_super_admin_may_change_requirements(admin):
+    c = _counsellor(admin)
+    assert c.get("/api/v1/requirements").status_code == 200  # the form needs to read them
+    assert c.put("/api/v1/requirements", json={"items": {"ssc_total_marks": True}}).status_code == 403
+    assert make_client().put("/api/v1/requirements", json={"items": {"ssc_total_marks": True}}).status_code == 401
+    assert admin.put("/api/v1/requirements", json={"items": {"nonsense": True}}).status_code == 422
+    assert admin.put("/api/v1/requirements", json={"items": {"doc.nonsense": True}}).status_code == 422
+    assert admin.put("/api/v1/requirements", json={"items": {"dob": False}}).status_code == 422  # identity fields are not switchable
+    assert {f["key"]: f["required"] for f in admin.get("/api/v1/requirements").json()["fields"]}["ssc_total_marks"] is False
+
+
+# ── percentage 0-100 and CGPA 0-10, two decimals ──
+
+@pytest.mark.parametrize("value", [92.17, 78.92, 0, 100, 100.0, 55.5, 7])
+def test_percentage_accepts_up_to_two_decimals_within_0_to_100(admin, value):
+    for field in ("ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks"):
+        r = admin.post("/api/v1/students", json=_student(**{field: value, f"{field.split('_')[0]}_score_mode": "percentage"} if field.startswith(("ssc", "hsc")) else {field: value}))
+        assert r.status_code == 201, (field, value, r.text)
+
+
+@pytest.mark.parametrize("value", [100.01, -1, 92.175, 101, 1000, 55.555])
+def test_percentage_rejects_out_of_range_and_three_decimals(admin, value):
+    for field in ("ssc_total_marks", "hsc_total_marks", "cet_marks", "jee_marks"):
+        r = admin.post("/api/v1/students", json=_student(**{field: value}))
+        assert r.status_code == 422, (field, value)
+        assert r.json()["detail"][0]["msg"].endswith("Percentage must be between 0 and 100 with up to 2 decimal places"), r.text
+        assert r.json()["detail"][0]["loc"][-1] == field
+
+
+@pytest.mark.parametrize("value", [9.74, 8.93, 0, 10, 7, 9.5])
+def test_cgpa_accepts_up_to_two_decimals_within_0_to_10(admin, value):
+    r = admin.post("/api/v1/students", json=_student(ssc_score_mode="cgpa", ssc_total_marks=value, hsc_score_mode="cgpa", hsc_total_marks=value))
+    assert r.status_code == 201, r.text
+    assert r.json()["ssc_score_mode"] == "cgpa" and r.json()["hsc_total_marks"] == value
+
+
+@pytest.mark.parametrize("value", [10.5, 9.745, -0.1, 11, 92.17])
+def test_cgpa_rejects_out_of_range_and_three_decimals(admin, value):
+    for field, mode in (("ssc_total_marks", "ssc_score_mode"), ("hsc_total_marks", "hsc_score_mode")):
+        r = admin.post("/api/v1/students", json=_student(**{mode: "cgpa", field: value}))
+        assert r.status_code == 422, (field, value)
+        assert r.json()["detail"][0]["msg"].endswith("CGPA must be between 0 and 10 with up to 2 decimal places"), r.text
+
+
+def test_the_same_number_is_valid_in_one_mode_and_not_the_other(admin):
+    assert admin.post("/api/v1/students", json=_student(ssc_total_marks=92.17)).status_code == 201
+    assert admin.post("/api/v1/students", json=_student(ssc_total_marks=92.17, ssc_score_mode="cgpa")).status_code == 422
+    assert admin.post("/api/v1/students", json=_student(ssc_total_marks=9.74, ssc_score_mode="cgpa")).status_code == 201
+
+
+def test_csv_enforces_the_same_ranges_and_reads_the_mode_column(admin):
+    head = "student_name_ssc,father_name,dob,ssc_board,hsc_board,category,email,ssc_total_marks,hsc_total_marks,ssc_score_mode,hsc_score_mode,cet_marks"
+    rows = [
+        "Ok Pct,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c1@gmail.com,92.17,78.92,percentage,percentage,99.5",
+        "Ok Cgpa,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c2@gmail.com,9.74,8.93,cgpa,CGPA,",
+        "Blank,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c3@gmail.com,,,,,",
+        "Over,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c4@gmail.com,100.01,78,percentage,percentage,",
+        "Three,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c5@gmail.com,92.175,78,percentage,percentage,",
+        "BigCgpa,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c6@gmail.com,10.5,8,cgpa,percentage,",
+        "CgpaOnPct,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c7@gmail.com,92.17,8,cgpa,percentage,",
+        "BadCet,Ramesh Rao,01-06-2008,CBSE,CBSE,General,c8@gmail.com,80,80,percentage,percentage,100.5",
+    ]
+    out = admin.post("/api/v1/students/bulk", files={"file": ("s.csv", ("\n".join([head] + rows) + "\n").encode(), "text/csv")}).json()
+    by = {r["name"]: r for r in out["rows"]}
+    assert [n for n, r in by.items() if r["ok"]] == ["Ok Pct", "Ok Cgpa", "Blank"]
+    assert "Percentage must be between 0 and 100" in by["Over"]["errors"]["ssc_total_marks"]
+    assert "Percentage must be between 0 and 100" in by["Three"]["errors"]["ssc_total_marks"]
+    assert "CGPA must be between 0 and 10" in by["BigCgpa"]["errors"]["ssc_total_marks"]
+    assert "CGPA must be between 0 and 10" in by["CgpaOnPct"]["errors"]["ssc_total_marks"]
+    assert "cet_marks" in by["BadCet"]["errors"]
+
+
+# ── like-for-like marks verification ──
+
+def _hsc_marks(registered, mode, printed, key="extracted_total_marks_or_percentage"):
+    ex = doc(extracted_student_name="RAHUL SURESH PATIL", extracted_board_or_authority="Maharashtra State Board", **{key: printed})
+    return next(r for r in run_slot("hsc", ex, {**FACTS, "hsc_total_marks": registered, "hsc_score_mode": mode})["rows"] if r["field"] == "marks")
+
+
+@pytest.mark.parametrize("registered,mode,printed,expected", [
+    (92.17, "percentage", 92.17, "MATCH"),
+    (92.17, "percentage", 92.5, "FUZZY_MATCH"),
+    (92.17, "percentage", 80.0, "MISMATCH"),
+    (9.74, "cgpa", 9.74, "MATCH"),
+    (9.74, "cgpa", 8.2, "MISMATCH"),
+    (9.74, "cgpa", 92.5, "FUZZY_MATCH"),  # 9.74 x 9.5 = 92.53: the printed percentage agrees
+    (9.74, "cgpa", 70.0, "MISMATCH"),
+    (92.17, "percentage", 9.7, "FUZZY_MATCH"),  # a CGPA printed beside a registered percentage: 9.7 x 9.5 = 92.15
+    (92.17, "percentage", 7.0, "MISMATCH"),
+])
+def test_marks_are_compared_like_for_like(registered, mode, printed, expected):
+    assert _hsc_marks(registered, mode, printed)["status"] == expected
+
+
+def test_a_cgpa_is_never_compared_with_a_raw_percentage_as_if_they_were_the_same_scale():
+    assert _hsc_marks(9.74, "cgpa", 9.74)["registered"] == "9.74 CGPA"
+    assert _hsc_marks(9.74, "cgpa", 92.5)["status"] != "MATCH"  # converted results are never an exact match
+    best = _hsc_marks(9.74, "cgpa", 82.0, key="extracted_marks_obtained")
+    assert best["status"] == "MISMATCH"

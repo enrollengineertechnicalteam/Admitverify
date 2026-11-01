@@ -13,7 +13,6 @@ os.environ["GROQ_API_KEY"] = ""
 os.environ["AV_SUPERADMIN_EMAIL"] = "boss@example.org"
 os.environ["AV_SUPERADMIN_PASSWORD"] = "Sup3rSecret!pw"
 
-import pyotp  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -56,16 +55,11 @@ def client():
     return make_client()
 
 
-def sign_in(c: TestClient, email: str, password: str) -> str:
-    """Full password + TOTP sign-in; returns the TOTP secret."""
+def sign_in(c: TestClient, email: str, password: str) -> dict:
+    """Email + password sign-in (there is no second factor); the session cookie is set on the client."""
     r = c.post("/api/v1/auth/admin/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
-    body = r.json()
-    secret = body["secret"]
-    assert body["stage"] == "2fa_setup"
-    r = c.post("/api/v1/auth/admin/2fa", json={"challenge": body["challenge"], "code": pyotp.TOTP(secret).now()})
-    assert r.status_code == 200, r.text
-    return secret
+    return r.json()
 
 
 @pytest.fixture
