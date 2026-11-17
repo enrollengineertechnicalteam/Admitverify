@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user, require_super_admin
-from ..models import AppUser, Role
-from ..schemas import CounsellorRef, UserCreateIn, UserOut, UserPatchIn
+from ..models import AppUser, Role, Student, StudentStatus, Upload
+from ..schemas import ApprovalStatOut, CounsellorRef, UserCreateIn, UserOut, UserPatchIn
 from ..security import hash_password, password_problem
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -17,6 +17,27 @@ router = APIRouter(prefix="/users", tags=["users"])
 @router.get("", response_model=list[UserOut])
 def list_users(_: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
     return db.execute(select(AppUser).order_by(AppUser.role, AppUser.name)).scalars().all()
+
+
+@router.get("/approvals", response_model=list[ApprovalStatOut])
+def approvals(_: AppUser = Depends(require_super_admin), db: Session = Depends(get_db)):
+    """Who has approved documents: approvals that currently stand, per admin or counsellor."""
+    rows = db.execute(
+        select(Upload.reviewed_by_id, Upload.student_id, Upload.reviewed_at).where(
+            Upload.is_current.is_(True), Upload.admin_review_status == "APPROVED", Upload.reviewed_by_id.is_not(None)
+        )
+    ).all()
+    reviewed = set(db.execute(select(Student.id).where(Student.status == StudentStatus.reviewed)).scalars())
+    out = []
+    for u in db.execute(select(AppUser).order_by(AppUser.role, AppUser.name)).scalars():
+        mine = [r for r in rows if r.reviewed_by_id == u.id]
+        students = {r.student_id for r in mine}
+        out.append(ApprovalStatOut(
+            id=u.id, name=u.name, email=u.email, role=u.role.value, is_active=u.is_active,
+            documents_approved=len(mine), students_touched=len(students), students_fully_approved=len(students & reviewed),
+            last_approved_at=max((r.reviewed_at for r in mine if r.reviewed_at), default=None),
+        ))
+    return sorted(out, key=lambda a: -a.documents_approved)
 
 
 @router.get("/counsellors", response_model=list[CounsellorRef])

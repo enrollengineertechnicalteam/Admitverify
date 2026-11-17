@@ -68,6 +68,18 @@ class UserCreateIn(BaseModel):
     password: str = Field(min_length=10, max_length=200)
 
 
+class ApprovalStatOut(BaseModel):
+    id: str
+    name: str
+    email: str
+    role: str
+    is_active: bool
+    documents_approved: int
+    students_touched: int  # students with at least one document this person approved
+    students_fully_approved: int  # of those, students whose every required document is now approved
+    last_approved_at: datetime | None = None
+
+
 class UserPatchIn(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     is_active: bool | None = None

@@ -172,11 +172,12 @@ export default function PortalPage() {
           <span>I hereby declare that all documents uploaded by me are authentic, true copies of the originals, and have not been altered. I explicitly consent to the collection, storage, and AI-powered automated extraction as well as manual verification of my personal, academic, and category documents for admission processing.</span>
         </label>
         {shareMsg && <p role={shareMsg.tone === "error" ? "alert" : "status"} className={cx("mt-2 text-sm font-semibold", shareMsg.tone === "error" ? "text-seal" : "text-stamp")}>{shareMsg.text}</p>}
+        {!consent && !shareMsg && <p className="mt-2 text-xs text-muted">Tick the declaration above to enable Share Documents.</p>}
         {data.unshared > 0 && !shareMsg && <p className="mt-2 text-sm text-amber">{data.unshared} uploaded {data.unshared === 1 ? "document is" : "documents are"} not shared with the Admission Office yet.</p>}
         <button
           type="button"
           onClick={share}
-          disabled={busy !== null || data.slots.every((s) => !s.upload)}
+          disabled={!consent || busy !== null || data.slots.every((s) => !s.upload)}
           className="mt-3 inline-flex min-h-10 items-center justify-center rounded-md bg-ink px-4 text-sm font-semibold text-white disabled:opacity-60"
         >
           {busy === "share" ? "Sharing" : "Share Documents"}

@@ -199,12 +199,14 @@ export function StudentForm({
     const mode = modeOf(v, id);
     return (
       <Field label={lbl(label, id)} htmlFor={id} error={shown(id)} hint={mode === "cgpa" ? "0 to 10, up to 2 decimals (e.g. 9.74)" : "0 to 100, up to 2 decimals (e.g. 92.17)"}>
-        <div className="flex gap-2">
+        <div className="flex items-stretch gap-2">
           {modeKey && (
-            <Select aria-label={`${label} type`} value={v[modeKey]} onChange={set(modeKey)} className="w-32 shrink-0">
-              <option value="percentage">Percentage</option>
-              <option value="cgpa">CGPA</option>
-            </Select>
+            <div className="w-32 shrink-0">
+              <Select aria-label={`${label} type`} value={v[modeKey]} onChange={set(modeKey)}>
+                <option value="percentage">Percentage</option>
+                <option value="cgpa">CGPA</option>
+              </Select>
+            </div>
           )}
           <Input
             id={id}
@@ -217,6 +219,7 @@ export function StudentForm({
             value={v[id]}
             onChange={set(id)}
             invalid={!!shown(id)}
+            className="min-w-0 flex-1"
           />
         </div>
       </Field>
@@ -277,7 +280,7 @@ export function StudentForm({
         {text("email", "Email (Gmail) *", { type: "email", placeholder: "name@gmail.com", hint: "The upload link is emailed here." })}
         {text("mobile", lbl("Mobile", "mobile"), { type: "tel", inputMode: "numeric", placeholder: "9876543210", maxLength: 10, minLength: 10, pattern: "^[0-9]{10}$", hint: "Exactly 10 digits, numbers only." })}
       </div>
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid items-start gap-5 sm:grid-cols-2">
         {score("ssc_total_marks", "SSC score", "ssc_score_mode")}
         {score("hsc_total_marks", "HSC score", "hsc_score_mode")}
         {score("cet_marks", "MHT-CET percentile")}

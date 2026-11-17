@@ -79,6 +79,9 @@ def share_documents(body: ShareIn, request: Request, ctx: tuple[Student, InviteT
     for u in ups:
         u.shared_with_admin = True
     s.consent_accepted_at = now()
+    sync_student_status(s, ups)  # all required shared: reviewed/submitted as usual
+    if s.status in (StudentStatus.invited, StudentStatus.link_opened, StudentStatus.uploading):
+        set_status(s, StudentStatus.submitted)  # sharing is the student's submission, even before every document is in
     audit(db, request, action="student.documents_shared", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id,
           detail={"uploads": len(ups)})
     db.commit()
@@ -133,7 +136,9 @@ def upload(
     db.flush()
     if s.status in (StudentStatus.invited, StudentStatus.link_opened):
         set_status(s, StudentStatus.uploading)
-    sync_student_status(s, current_uploads(db, s.id))  # the rejected file is no longer current, so a pending query is cleared
+    sync_student_status(s, current_uploads(db, s.id, shared_only=True))  # the rejected file is no longer current, so a pending query is cleared
+    if s.status == StudentStatus.submitted:  # the new file is an unshared draft, so the submission is open again
+        set_status(s, StudentStatus.uploading)
     audit(db, request, action="document.uploaded", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id,
           detail={"doc_key": doc_key, "blur": blur, "very_blurry": blurry})
     db.commit()

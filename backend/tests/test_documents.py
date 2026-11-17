@@ -518,7 +518,7 @@ def test_reupload_of_a_rejected_document_starts_pending_again(admin):
     review(admin, s, ids["ssc"], action="REJECT", query_reason="Cut off at the bottom")
     assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "needs_reupload"
 
-    new = upload(c, token, "ssc", png_bytes(sharp_png())).json()
+    new = upload_draft(c, token, "ssc", png_bytes(sharp_png())).json()
     assert new["id"] != ids["ssc"] and new["admin_review_status"] == "PENDING" and new["rejection_reason"] is None
     portal = c.get(f"/api/v1/portal/{token}").json()
     assert portal["slots"][SSC_SLOT]["upload"]["admin_review_status"] == "PENDING" and portal["overall_status"] == "Uploaded"

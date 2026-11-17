@@ -254,10 +254,13 @@ def test_status_moves_to_submitted_then_reviewed(admin):
     slots = c.get(f"/api/v1/portal/{token}").json()["slots"]
     required = [x["key"] for x in slots if x["required"]]
     ids = []
-    for i, k in enumerate(required):
-        ids.append(upload(c, token, k, _png()).json()["id"])
-        want = "uploading" if i < len(required) - 1 else "submitted"
-        assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == want
+    from .test_documents import upload_draft
+
+    for k in required:  # drafts never move the status past "uploading"
+        ids.append(upload_draft(c, token, k, _png()).json()["id"])
+        assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "uploading"
+    assert c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": True}).status_code == 200
+    assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "submitted"
     for i, uid in enumerate(ids):
         admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{uid}/review", json={"action": "APPROVE", "counsellor_declaration_accepted": True})
     assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "reviewed"
@@ -758,3 +761,33 @@ def test_last_required_document_needs_the_counsellor_declaration(admin):
     actions = [a["action"] for a in admin.get("/api/v1/admin/audit").json()] if admin.get("/api/v1/admin/audit").status_code == 200 else None
     if actions is not None:
         assert "admin.verification_declaration_accepted" in actions
+
+
+def test_sharing_marks_the_student_submitted_and_a_new_draft_reopens_it(admin):
+    from .test_documents import upload_draft
+
+    s, token = portal_token(admin)
+    c = make_client()
+    status = lambda: admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"]
+    upload_draft(c, token, "ssc", _png())
+    assert status() == "uploading"
+    assert c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": False}).status_code == 422
+    assert status() == "uploading"
+    assert c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": True}).status_code == 200
+    assert status() == "submitted"
+    upload_draft(c, token, "hsc", _png())
+    assert status() == "uploading"
+
+
+def test_super_admin_sees_who_approved_how_many(admin):
+    s, token = portal_token(admin)
+    c = make_client()
+    ids = [upload(c, token, k, _png()).json()["id"] for k in ("ssc", "hsc")]
+    for uid in ids:
+        admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{uid}/review", json={"action": "APPROVE"})
+    rows = admin.get("/api/v1/users/approvals").json()
+    mine = max(rows, key=lambda r: r["documents_approved"])
+    assert mine["documents_approved"] == 2 and mine["students_touched"] == 1 and mine["students_fully_approved"] == 0
+    assert mine["last_approved_at"]
+    assert _counsellor(admin).get("/api/v1/users/approvals").status_code == 403  # super admin only
+    assert make_client().get("/api/v1/users/approvals").status_code == 401

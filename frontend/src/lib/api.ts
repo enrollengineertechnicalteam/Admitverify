@@ -125,6 +125,18 @@ export interface RequirementItem {
   default: boolean;
 }
 
+export interface ApprovalStat {
+  id: string;
+  name: string;
+  email: string;
+  role: "super_admin" | "counsellor";
+  is_active: boolean;
+  documents_approved: number;
+  students_touched: number;
+  students_fully_approved: number;
+  last_approved_at: string | null;
+}
+
 export interface Requirements {
   fields: RequirementItem[];
   documents: RequirementItem[];
