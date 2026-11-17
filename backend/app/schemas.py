@@ -370,6 +370,7 @@ class DocOut(BaseModel):
     reviewed_at: datetime | None = None
     pages: int = 1  # only page 1 of a multi-page PDF is read
     locked: bool = False  # approved or verified: the student can no longer replace it
+    shared_with_admin: bool = False
     extracted: dict | None = None
     matrix: list[dict] = []
     flags: list[str] = []
@@ -378,6 +379,7 @@ class DocOut(BaseModel):
 class ReviewIn(BaseModel):
     action: Literal["APPROVE", "REJECT"]
     query_reason: str | None = Field(default=None, max_length=1000, validate_default=True)
+    counsellor_declaration_accepted: bool = False
 
     @field_validator("query_reason")
     @classmethod
@@ -404,7 +406,17 @@ class PortalOut(BaseModel):
     hsc_board: str | None
     overall_status: str
     slots: list[SlotOut]
+    unshared: int = 0  # uploads the admin cannot see yet
+    consent_accepted_at: datetime | None = None
 
+
+class ShareIn(BaseModel):
+    consent_accepted: bool
+
+
+class ReviewStateOut(BaseModel):
+    unshared: int
+    counsellor_declaration_at: datetime | None = None
 
 class UploadOut(DocOut):
     warning: str | None = None

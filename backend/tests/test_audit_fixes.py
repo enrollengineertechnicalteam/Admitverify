@@ -259,7 +259,7 @@ def test_status_moves_to_submitted_then_reviewed(admin):
         want = "uploading" if i < len(required) - 1 else "submitted"
         assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == want
     for i, uid in enumerate(ids):
-        admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{uid}/review", json={"action": "APPROVE"})
+        admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{uid}/review", json={"action": "APPROVE", "counsellor_declaration_accepted": True})
     assert admin.get(f"/api/v1/students/{s['id']}").json()["student"]["status"] == "reviewed"
     assert admin.patch(f"/api/v1/students/{s['id']}", json=STUDENT).status_code == 409  # finished, so locked
 
@@ -696,3 +696,65 @@ def test_a_cgpa_is_never_compared_with_a_raw_percentage_as_if_they_were_the_same
     assert _hsc_marks(9.74, "cgpa", 92.5)["status"] != "MATCH"  # converted results are never an exact match
     best = _hsc_marks(9.74, "cgpa", 82.0, key="extracted_marks_obtained")
     assert best["status"] == "MISMATCH"
+
+
+# ── consent gate and counsellor declaration ──
+
+def _slots(c, token):
+    return c.get(f"/api/v1/portal/{token}").json()["slots"]
+
+
+def test_uploads_stay_hidden_until_the_student_shares(admin):
+    from .test_documents import upload_draft
+
+    s, token = portal_token(admin)
+    c = make_client()
+    r = upload_draft(c, token, "ssc", _png())
+    assert r.status_code == 200 and r.json()["shared_with_admin"] is False
+    base = f"/api/v1/admin/students/{s['id']}"
+    assert admin.get(f"{base}/documents").json() == []
+    assert [x["upload"] for x in admin.get(f"{base}/checklist").json() if x["key"] == "ssc"] == [None]
+    assert admin.get(f"{base}/review-state").json()["unshared"] == 1
+    assert admin.get(f"{base}/documents/{r.json()['id']}/file").status_code == 404
+    assert admin.post(f"{base}/uploads/{r.json()['id']}/review", json={"action": "APPROVE"}).status_code == 404
+
+    bad = c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": False})
+    assert bad.status_code == 422 and "declaration box" in str(bad.json())
+    assert admin.get(f"{base}/documents").json() == []
+
+    ok = c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": True})
+    assert ok.status_code == 200 and ok.json()["unshared"] == 0 and ok.json()["consent_accepted_at"]
+    assert len(admin.get(f"{base}/documents").json()) == 1
+    assert admin.get(f"{base}/review-state").json()["unshared"] == 0
+
+    # a replacement is a new draft that needs sharing again
+    upload_draft(c, token, "ssc", png_bytes(sharp_png(1100, 1500)))
+    assert admin.get(f"{base}/documents").json() == []
+    assert admin.get(f"{base}/review-state").json()["unshared"] == 1
+
+
+def test_sharing_with_nothing_uploaded_is_refused(admin):
+    s, token = portal_token(admin)
+    assert make_client().post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": True}).status_code == 409
+
+
+def test_last_required_document_needs_the_counsellor_declaration(admin):
+    s, token = portal_token(admin)
+    c = make_client()
+    required = [x["key"] for x in _slots(c, token) if x["required"]]
+    ids = {k: upload(c, token, k, _png()).json()["id"] for k in required}
+    base = f"/api/v1/admin/students/{s['id']}"
+    for k in required[:-1]:  # earlier documents approve with no declaration
+        assert admin.post(f"{base}/uploads/{ids[k]}/review", json={"action": "APPROVE"}).status_code == 200
+    last = ids[required[-1]]
+    r = admin.post(f"{base}/uploads/{last}/review", json={"action": "APPROVE"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Please check the declaration box above to confirm manual verification before approving the final document."
+    assert admin.get(f"{base}/review-state").json()["counsellor_declaration_at"] is None
+
+    ok = admin.post(f"{base}/uploads/{last}/review", json={"action": "APPROVE", "counsellor_declaration_accepted": True})
+    assert ok.status_code == 200
+    assert admin.get(f"{base}/review-state").json()["counsellor_declaration_at"]
+    actions = [a["action"] for a in admin.get("/api/v1/admin/audit").json()] if admin.get("/api/v1/admin/audit").status_code == 200 else None
+    if actions is not None:
+        assert "admin.verification_declaration_accepted" in actions

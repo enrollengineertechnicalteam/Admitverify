@@ -21,7 +21,7 @@ from ..documents import checklist, current_uploads, doc_out, effective_state, ov
 from ..models import InviteToken, Student, StudentStatus, Upload
 from ..precheck import ALLOWED, QualityError, analyse
 from ..ratelimit import client_ip, limiter
-from ..schemas import PortalOut, UploadOut
+from ..schemas import PortalOut, ShareIn, UploadOut
 from ..security import sha256
 from ..services import now, set_status
 
@@ -51,6 +51,7 @@ def portal_view(s: Student, db: Session) -> PortalOut:
     return PortalOut(
         name=s.name, registration_id=s.registration_id, category=s.caste_category, ssc_board=s.ssc_board, hsc_board=s.hsc_board,
         overall_status=overall_status(s, ups), slots=slots_out(s, ups, student_view=True),
+        unshared=sum(1 for u in ups if not u.shared_with_admin), consent_accepted_at=s.consent_accepted_at,
     )
 
 
@@ -63,6 +64,24 @@ def portal(request: Request, ctx: tuple[Student, InviteToken] = Depends(portal_s
             set_status(s, StudentStatus.link_opened)
         audit(db, request, action="invite.opened", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id)
         db.commit()
+    return portal_view(s, db)
+
+
+@router.post("/share-documents", response_model=PortalOut)
+def share_documents(body: ShareIn, request: Request, ctx: tuple[Student, InviteToken] = Depends(portal_student), db: Session = Depends(get_db)):
+    """The student's declaration: only after this do admins see the uploads."""
+    s, _ = ctx
+    if not body.consent_accepted:
+        raise HTTPException(422, "Please check the declaration box above before sharing your documents.")
+    ups = current_uploads(db, s.id)
+    if not ups:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Upload at least one document first.")
+    for u in ups:
+        u.shared_with_admin = True
+    s.consent_accepted_at = now()
+    audit(db, request, action="student.documents_shared", actor_type="student", actor_id=s.id, entity="student", entity_id=s.id,
+          detail={"uploads": len(ups)})
+    db.commit()
     return portal_view(s, db)
 
 

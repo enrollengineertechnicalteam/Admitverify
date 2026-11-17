@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdmin } from "./admin-shell";
 import { DocBadge, Flags, Matrix, OptionalTag, PendingSummary, QualityWarning, ReviewBadge } from "./doc-ui";
 import { Button, Notice, Spinner } from "./ui";
-import { ApiError, POLL, type Doc, type Slot } from "@/lib/api";
+import { ApiError, POLL, type Doc, type ReviewState, type Slot } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+
+const DECL_ERROR = "Please check the declaration box above to confirm manual verification before approving the final document.";
 
 type Step = "extract-ai" | "verify-rules";
 const STEP_LABEL: Record<Step, string> = {
@@ -24,12 +26,16 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
   const [rejecting, setRejecting] = useState<string | null>(null); // upload id whose reject form is open
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [state, setState] = useState<ReviewState | null>(null);
+  const [declared, setDeclared] = useState(false);
+  const [declError, setDeclError] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   const loadFailed = useRef(false);
 
-  const load = useCallback((background = false) => Promise.all([call<Doc[]>(`/admin/students/${studentId}/documents`, background ? POLL : undefined), call<Slot[]>(`/admin/students/${studentId}/checklist`, background ? POLL : undefined)]).then(([d, s]) => {
+  const load = useCallback((background = false) => Promise.all([call<Doc[]>(`/admin/students/${studentId}/documents`, background ? POLL : undefined), call<Slot[]>(`/admin/students/${studentId}/checklist`, background ? POLL : undefined), call<ReviewState>(`/admin/students/${studentId}/review-state`, background ? POLL : undefined)]).then(([d, s, st]) => {
     setDocs(d);
     setSlots(s);
+    setState(st);
     if (loadFailed.current) {
       loadFailed.current = false;
       setError(null); // a load error clears itself once a later load works
@@ -90,17 +96,25 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
   }
 
   async function review(d: Doc, action: "APPROVE" | "REJECT") {
+    const isDeclared = declared || !!state?.counsellor_declaration_at;
+    const othersPending = slots?.some((x) => x.required && x.upload?.id !== d.id && !(x.upload?.admin_review_status === "APPROVED" || x.upload?.status === "verified"));
+    if (action === "APPROVE" && !isDeclared && slots && d.required && !othersPending) {
+      setDeclError(DECL_ERROR);
+      return;
+    }
     setBusy(`review:${d.id}`);
     setError(null);
     setFormError(null);
+    setDeclError(null);
     try {
-      setDocs(await call<Doc[]>(`/admin/students/${studentId}/uploads/${d.id}/review`, { method: "POST", json: { action, query_reason: action === "REJECT" ? reason : null } }));
+      setDocs(await call<Doc[]>(`/admin/students/${studentId}/uploads/${d.id}/review`, { method: "POST", json: { action, query_reason: action === "REJECT" ? reason : null, counsellor_declaration_accepted: action === "APPROVE" && declared } }));
+      load(true);
       setRejecting(null);
       setReason("");
       onChange?.();
     } catch (e) {
       const msg = e instanceof ApiError ? e.fields.query_reason ?? e.message : "Could not reach the server.";
-      action === "REJECT" ? setFormError(msg) : setError(msg);
+      action === "REJECT" ? setFormError(msg) : msg === DECL_ERROR ? setDeclError(msg) : setError(msg);
     } finally {
       setBusy(null);
     }
@@ -134,6 +148,20 @@ export function DocVerify({ studentId, onChange }: { studentId: string; onChange
           </div>
         )}
       </div>
+      {state && state.unshared > 0 && (
+        <div className="px-5 pt-4">
+          <Notice tone="warning">Student has not shared their latest uploaded documents yet (awaiting student consent &amp; Share Documents action).</Notice>
+        </div>
+      )}
+      {docs && docs.length > 0 && (
+        <div className="border-b border-rule px-5 py-3">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={declared || !!state?.counsellor_declaration_at} disabled={!!state?.counsellor_declaration_at} onChange={(e) => { setDeclared(e.target.checked); setDeclError(null); }} />
+            <span>I hereby confirm that I have manually inspected and cross-verified all uploaded documents against the student&apos;s registered details, and I take responsibility for the accuracy of this verification.</span>
+          </label>
+          {declError && <p role="alert" className="mt-1 text-sm font-semibold text-seal">{declError}</p>}
+        </div>
+      )}
       {slots && <PendingSummary slots={slots} />}
       {error && (
         <div className="px-5 pt-4">

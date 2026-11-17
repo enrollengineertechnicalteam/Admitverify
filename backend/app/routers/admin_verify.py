@@ -13,9 +13,9 @@ from .. import verify, vision
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..documents import current_uploads, docs_out, download_name, file_path, image_mime, image_path, merged_pdf, overall_status, safe_name, slots_out, sync_student_status
+from ..documents import checklist, current_uploads, docs_out, effective_state, download_name, file_path, image_mime, image_path, merged_pdf, overall_status, safe_name, slots_out, sync_student_status
 from ..models import AppUser, Student, Upload
-from ..schemas import DocOut, InviteSendOut, ReviewIn, SlotOut
+from ..schemas import DocOut, InviteSendOut, ReviewIn, ReviewStateOut, SlotOut
 from ..security import invite_token_for
 from ..services import invite_state, latest_invite, now, portal_link, send_invite_now
 from .students import _load
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/admin/students/{student_id}", tags=["verification"])
 
 
 def _targets(db: Session, s: Student, upload_id: str | None) -> list[Upload]:
-    ups = current_uploads(db, s.id)
+    ups = current_uploads(db, s.id, shared_only=True)
     if upload_id:
         ups = [u for u in ups if u.id == upload_id]
     if not ups:
@@ -36,14 +36,21 @@ def _targets(db: Session, s: Student, upload_id: str | None) -> list[Upload]:
 @router.get("/documents", response_model=list[DocOut])
 def documents(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
-    return docs_out(s, current_uploads(db, s.id))
+    return docs_out(s, current_uploads(db, s.id, shared_only=True))
+
+
+@router.get("/review-state", response_model=ReviewStateOut)
+def review_state(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
+    s = _load(db, student_id, actor)
+    unshared = sum(1 for u in current_uploads(db, s.id) if not u.shared_with_admin)
+    return ReviewStateOut(unshared=unshared, counsellor_declaration_at=s.counsellor_declaration_at)
 
 
 @router.get("/checklist", response_model=list[SlotOut])
 def checklist_status(student_id: str, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     """What this student's category and quotas require, and which of it is uploaded yet."""
     s = _load(db, student_id, actor)
-    return slots_out(s, current_uploads(db, s.id))
+    return slots_out(s, current_uploads(db, s.id, shared_only=True))
 
 
 @router.post("/send-invite", response_model=InviteSendOut)
@@ -68,7 +75,7 @@ def document_file(student_id: str, upload_id: str, actor: AppUser = Depends(curr
     """The image to preview: page 1 for a PDF, the upload itself for JPG/PNG."""
     s = _load(db, student_id, actor)
     up = db.get(Upload, upload_id)
-    if not up or up.student_id != s.id or not image_path(up).exists():
+    if not up or up.student_id != s.id or not up.shared_with_admin or not image_path(up).exists():
         raise HTTPException(404, "No such document.")
     return FileResponse(image_path(up), media_type=image_mime(up), headers={"Content-Disposition": "inline"})
 
@@ -78,7 +85,7 @@ def document_download(student_id: str, upload_id: str, request: Request, actor: 
     """The original file as uploaded, named {Student_Name}_{Document_Type}.ext."""
     s = _load(db, student_id, actor)
     up = db.get(Upload, upload_id)
-    if not up or up.student_id != s.id or not file_path(up).exists():
+    if not up or up.student_id != s.id or not up.shared_with_admin or not file_path(up).exists():
         raise HTTPException(404, "No such document.")
     audit(db, request, action="document.downloaded", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id, detail={"upload_id": up.id, "doc_key": up.doc_key})
     db.commit()
@@ -88,7 +95,7 @@ def document_download(student_id: str, upload_id: str, request: Request, actor: 
 @router.get("/uploads/download-all-pdf")
 def download_all_pdf(student_id: str, request: Request, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
-    data = merged_pdf(s, current_uploads(db, s.id))
+    data = merged_pdf(s, current_uploads(db, s.id, shared_only=True))
     if data is None:
         raise HTTPException(404, "There are no documents to download yet.")
     audit(db, request, action="document.downloaded_all", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id)
@@ -120,13 +127,13 @@ def extract_ai(student_id: str, request: Request, upload_id: str | None = None, 
     audit(db, request, action="document.extracted", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id,
           detail={"upload_id": upload_id})
     db.commit()
-    return docs_out(s, current_uploads(db, s.id))
+    return docs_out(s, current_uploads(db, s.id, shared_only=True))
 
 
 @router.post("/verify-rules", response_model=list[DocOut])
 def verify_rules(student_id: str, request: Request, upload_id: str | None = None, actor: AppUser = Depends(current_user), db: Session = Depends(get_db)):
     s = _load(db, student_id, actor)
-    all_ups = current_uploads(db, s.id)
+    all_ups = current_uploads(db, s.id, shared_only=True)
     docs = {u.doc_key: u.extracted_json for u in all_ups if u.extracted_json}
     if not docs:
         raise HTTPException(409, "Run AI extraction first.")
@@ -162,13 +169,21 @@ def review_document(student_id: str, upload_id: str, body: ReviewIn, request: Re
     """Manual decision. Approve works on any document, including one the AI or the rules flagged or an admin rejected earlier."""
     s = _load(db, student_id, actor)
     up = db.get(Upload, upload_id)
-    if not up or up.student_id != s.id or not up.is_current or not up.doc_key:
+    if not up or up.student_id != s.id or not up.shared_with_admin or not up.is_current or not up.doc_key:
         raise HTTPException(404, "No such document.")
     approve = body.action == "APPROVE"
+    ups = current_uploads(db, s.id, shared_only=True)
+    if approve and not (body.counsellor_declaration_accepted or s.counsellor_declaration_at):
+        by_key = {u.doc_key: u for u in ups}
+        required = [k for k, _, r in checklist(s) if r]
+        if up.doc_key in required and all(k == up.doc_key or (k in by_key and effective_state(by_key[k]) == "verified") for k in required):
+            raise HTTPException(400, "Please check the declaration box above to confirm manual verification before approving the final document.")
+    if approve and body.counsellor_declaration_accepted and not s.counsellor_declaration_at:
+        s.counsellor_declaration_at = now()
+        audit(db, request, action="admin.verification_declaration_accepted", actor_type="user", actor_id=actor.id, entity="student", entity_id=s.id)
     up.admin_review_status = "APPROVED" if approve else "REJECTED"
     up.rejection_reason = None if approve else body.query_reason
     up.reviewed_at, up.reviewed_by_id = now(), actor.id
-    ups = current_uploads(db, s.id)
     sync_student_status(s, ups)
     audit(db, request, action="document.approved" if approve else "document.rejected", actor_type="user", actor_id=actor.id,
           entity="student", entity_id=s.id,

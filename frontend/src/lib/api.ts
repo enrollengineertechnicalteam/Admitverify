@@ -174,6 +174,7 @@ export interface Doc {
   reviewed_at: string | null;
   pages: number;
   locked: boolean; // approved or verified: the student can no longer replace it
+  shared_with_admin: boolean;
   extracted: Record<string, string | number | null> | null;
   matrix: MatrixRow[];
   flags: string[];
@@ -194,6 +195,13 @@ export interface Portal {
   hsc_board: string | null;
   overall_status: string;
   slots: Slot[];
+  unshared: number;
+  consent_accepted_at: string | null;
+}
+
+export interface ReviewState {
+  unshared: number;
+  counsellor_declaration_at: string | null;
 }
 
 export interface Me {

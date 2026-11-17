@@ -23,6 +23,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     Float,
+    false,
     ForeignKey,
     Integer,
     String,
@@ -279,6 +280,8 @@ class Student(Base):
     counsellor_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"))
     status: Mapped[StudentStatus] = mapped_column(_enum(StudentStatus), default=StudentStatus.invited)
     status_changed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+    consent_accepted_at: Mapped[datetime | None] = mapped_column(TZDateTime())  # student ticked the declaration and shared their uploads
+    counsellor_declaration_at: Mapped[datetime | None] = mapped_column(TZDateTime())  # counsellor confirmed manual verification
     created_by_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"))
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow, onupdate=utcnow)
@@ -359,6 +362,8 @@ class Upload(Base):
     uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"))  # set when counsellor uploads on behalf
     uploaded_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    # A new upload is a draft: admins see it only after the student ticks the declaration and clicks Share Documents.
+    shared_with_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Manual admin review. A re-upload is a new row, so it starts PENDING again with no query attached.
     admin_review_status: Mapped[str] = mapped_column(String(16), default="PENDING")  # PENDING | APPROVED | REJECTED
     rejection_reason: Mapped[str | None] = mapped_column(Text)  # the query the admin sent the student

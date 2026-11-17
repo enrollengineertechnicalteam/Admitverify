@@ -166,8 +166,16 @@ def portal_token(admin):
     return s, link_token(last_email("rahul@gmail.com"))
 
 
-def upload(c, token, key, data, name="doc.png", ctype="image/png"):
+def upload_draft(c, token, key, data, name="doc.png", ctype="image/png"):
     return c.post(f"/api/v1/portal/{token}/upload/{key}", files={"file": (name, data, ctype)})
+
+
+def upload(c, token, key, data, name="doc.png", ctype="image/png"):
+    """Uploads and shares at once, so the admin sees it; upload_draft keeps it hidden."""
+    r = upload_draft(c, token, key, data, name, ctype)
+    if r.status_code == 200:
+        assert c.post(f"/api/v1/portal/{token}/share-documents", json={"consent_accepted": True}).status_code == 200
+    return r
 
 
 BASE = ["mht_cet", "jee", "ssc", "hsc", "lc"]
@@ -453,7 +461,7 @@ def upload_all(admin, keys=("ssc",)):
 
 
 def review(admin, s, upload_id, **body):
-    return admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{upload_id}/review", json=body)
+    return admin.post(f"/api/v1/admin/students/{s['id']}/uploads/{upload_id}/review", json={"counsellor_declaration_accepted": True, **body})
 
 
 def test_reject_needs_a_reason_and_the_student_sees_it(admin):

@@ -62,11 +62,12 @@ def checklist(s: Student) -> list[tuple[str, str, bool]]:
     return [(k, LABELS[k], ov.get(f"doc.{k}", required)) for k, required in slots]
 
 
-def current_uploads(db: Session, student_id: str) -> list[Upload]:
-    return list(db.execute(
-        select(Upload).where(Upload.student_id == student_id, Upload.is_current.is_(True), Upload.doc_key.is_not(None))
-        .order_by(Upload.uploaded_at)
-    ).scalars())
+def current_uploads(db: Session, student_id: str, shared_only: bool = False) -> list[Upload]:
+    """shared_only is what admins get: drafts the student has not shared yet stay hidden."""
+    q = select(Upload).where(Upload.student_id == student_id, Upload.is_current.is_(True), Upload.doc_key.is_not(None))
+    if shared_only:
+        q = q.where(Upload.shared_with_admin.is_(True))
+    return list(db.execute(q.order_by(Upload.uploaded_at)).scalars())
 
 
 def ensure_upload_file(up: Upload) -> Path:
@@ -126,7 +127,7 @@ def doc_out(up: Upload, required: bool = True, student_view: bool = False) -> Do
         remarks=remarks, quality_score=up.quality_score, uploaded_at=up.uploaded_at,
         quality_warning=BLURRY_WARNING if up.is_blurry else None,
         admin_review_status=up.admin_review_status, rejection_reason=up.rejection_reason, reviewed_at=up.reviewed_at,
-        pages=up.pages or 1, locked=effective_state(up) == "verified",
+        pages=up.pages or 1, shared_with_admin=up.shared_with_admin, locked=effective_state(up) == "verified",
         extracted=None if student_view else up.extracted_json,
         matrix=[] if student_view else v.get("rows", []), flags=[] if student_view else v.get("flags", []),
     )
