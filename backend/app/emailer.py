@@ -130,16 +130,28 @@ def _wrap(title: str, body_html: str, org: str | None = None) -> str:
 
 
 INVITE_SUBJECT = "EnrollEngineer - Complete Your Registration & Document Upload"
-INVITE_SENTENCE = "Complete your registeration with EnrollEngineer . Upload your Document in the link shared here:"  # wording as specified
+INVITE_SENTENCE = (
+    "Your admission counsellor at EnrollEngineer has created your profile for document verification. "
+    "Please use the button below to upload your required admission documents."
+)
 
 
-def invite_email(link: str) -> tuple[str, str, str]:
+def invite_email(link: str, student_name: str = "") -> tuple[str, str, str]:
     url = escape(link)
-    text = f"{INVITE_SENTENCE} {link}\n"
+    name = student_name.strip()
+    greeting = f"Hello {name}," if name else "Hello,"
+    text = (
+        f"{greeting}\n\n"
+        f"{INVITE_SENTENCE}\n\n"
+        f"Upload your documents here: {link}\n\n"
+        "If you have any questions or need help uploading your documents, reply to this email or contact your admission counsellor.\n"
+    )
     html = _wrap(
         "Complete your registration",
-        f"""<p>{INVITE_SENTENCE} <a href="{url}" style="color:#213a6b">{url}</a></p>
-<p style="margin:24px 0"><a href="{url}" style="background:#213a6b;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Upload my documents</a></p>""",
+        f"""<p>{escape(greeting)}</p>
+<p>{escape(INVITE_SENTENCE)}</p>
+<p style="margin:24px 0"><a href="{url}" style="background:#213a6b;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Upload my documents</a></p>
+<p style="color:#556074;font-size:13px;margin-top:24px">If you have any questions or need help uploading your documents, simply reply to this email or contact your admission counsellor.</p>""",
         org="EnrollEngineer",
     )
     return INVITE_SUBJECT, text, html

@@ -132,7 +132,7 @@ def _new_invite(db: Session, student: Student, actor: AppUser) -> InviteToken:
 
 def _invite_mail(db: Session, student: Student, inv: InviteToken) -> tuple[EmailMessage, str, str]:
     """The delivery-log row for emailing this invite's /portal link, plus the message bodies."""
-    subject, text, html = invite_email(portal_link(invite_token_for(inv.id)[0]))
+    subject, text, html = invite_email(portal_link(invite_token_for(inv.id)[0]), student_name=student.name)
     msg = EmailMessage(student_id=student.id, invite_id=inv.id, kind=EmailKind.invite, to_address=student.email, subject=subject)
     db.add(msg)
     db.flush()

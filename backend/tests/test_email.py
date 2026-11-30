@@ -6,7 +6,10 @@ from app.config import get_settings
 from .conftest import STUDENT, last_email, link_token, make_client, sign_in
 
 SUBJECT = "EnrollEngineer - Complete Your Registration & Document Upload"
-SENTENCE = "Complete your registeration with EnrollEngineer . Upload your Document in the link shared here"
+SENTENCE = (
+    "Your admission counsellor at EnrollEngineer has created your profile for document verification. "
+    "Please use the button below to upload your required admission documents."
+)
 URL = "http://localhost:3000/portal/"
 
 
@@ -20,12 +23,16 @@ def test_registration_emails_the_upload_link_to_the_student(admin):
     mail = last_email("rahul@gmail.com")
     url = URL + link_token(mail)
     assert mail["subject"] == SUBJECT
-    assert mail["text"].strip() == f"{SENTENCE}: {url}"
+    assert f"Hello {STUDENT['student_name_ssc']}," in mail["text"]
+    assert SENTENCE in mail["text"]
+    assert url in mail["text"]
     assert r.json()["upload_url"] == url  # the admin gets the link even if the email never arrives
     assert admin.get(f"/api/v1/admin/students/{r.json()['id']}/upload-link").json()["url"] == url
-    # the HTML version has the sentence, the link, and a button under it
+    # the HTML version greets the student, explains the email, and has one clean button link
     html = mail["html"]
-    assert SENTENCE in html and html.count(f'href="{url}"') == 2 and "Upload my documents" in html
+    assert f"Hello {STUDENT['student_name_ssc']}," in html
+    assert SENTENCE in html and html.count(f'href="{url}"') == 1 and "Upload my documents" in html
+    assert "contact your admission counsellor" in html
 
 
 def test_send_invite_emails_the_same_link_again(admin):
@@ -243,7 +250,8 @@ def test_registration_and_resend_go_through_the_webhook(admin, monkeypatch):
     assert r.status_code == 201
     assert [m["json"]["to"] for m in sent] == ["rahul@gmail.com"]
     body = sent[0]["json"]
-    assert body["subject"] == SUBJECT and body["secret"] == "s3cret-value" and body["text"].strip() == f"{SENTENCE}: {r.json()['upload_url']}"
+    assert body["subject"] == SUBJECT and body["secret"] == "s3cret-value"
+    assert SENTENCE in body["text"] and r.json()["upload_url"] in body["text"]
     assert SENTENCE in body["html"] and "Upload my documents" in body["html"]
     assert [e["status"] for e in admin.get(f"/api/v1/students/{r.json()['id']}").json()["emails"]] == ["sent"]
 

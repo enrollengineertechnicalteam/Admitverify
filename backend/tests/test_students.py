@@ -12,7 +12,7 @@ def test_register_issues_id_and_emails_invite(admin):
     assert s["mobile"] == "9876543210"
     assert s["status"] == "invited" and s["invite_state"] == "active"
     mail = last_email("rahul@gmail.com")
-    assert "/portal/" in mail["text"] and "registeration with EnrollEngineer" in mail["text"]
+    assert "/portal/" in mail["text"] and "EnrollEngineer" in mail["text"]
 
     r2 = admin.post("/api/v1/students", json={**STUDENT, "email": "b@gmail.com", "mobile": "9123456780"})
     assert r2.json()["registration_id"] == "AV-2026-000002"
